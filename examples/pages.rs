@@ -214,7 +214,12 @@ fn write(out: &Path, name: &str, suffix: &str, a: &Article, url: &str) {
         }
     }
     if let Some(next) = &a.next_page {
-        text.push_str(&format!("<!-- 下一页：{next} -->\n"));
+        let listing = if a.listing {
+            "（列表页，不合并）"
+        } else {
+            ""
+        };
+        text.push_str(&format!("<!-- 下一页：{next}{listing} -->\n"));
     }
     if let Some(by) = a.bot_check {
         text.push_str(&format!("<!-- 验证页：{by} -->\n"));

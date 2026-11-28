@@ -54,7 +54,35 @@ pub(super) fn tidy(md: &str, base: Option<&Url>) -> String {
     let text = permalink.replace_all(&text, "");
     let text = self_link.replace_all(&text, "$1$2");
     let text = empty_item.replace_all(&text, "");
+    let text = rules(&text);
     blank.replace_all(text.trim(), "\n\n").to_string()
+}
+
+/// 表的分隔行（表的第二行）里空的格子补上「-」：表头的格子是空的（左上角那格），dom_query 画成「|  | ---- |」，不成表。
+fn rules(text: &str) -> std::borrow::Cow<'_, str> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let row = |i: usize| lines[i].trim_start().starts_with('|');
+    let mut out: Option<Vec<String>> = None;
+    for i in 1..lines.len() {
+        let line = lines[i].trim();
+        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        let separator = line.starts_with('|')
+            && line.contains('-')
+            && cells.iter().all(|c| c.chars().all(|ch| ch == '-'));
+        if !separator || !cells.contains(&"") || !row(i - 1) || (i >= 2 && row(i - 2)) {
+            continue;
+        }
+        let fixed: Vec<&str> = cells
+            .into_iter()
+            .map(|c| if c.is_empty() { "-" } else { c })
+            .collect();
+        out.get_or_insert_with(|| lines.iter().map(|l| l.to_string()).collect())[i] =
+            format!("| {} |", fixed.join(" | "));
+    }
+    match out {
+        Some(lines) => lines.join("\n").into(),
+        None => text.into(),
+    }
 }
 
 /// 相对网址补成绝对的；`#…` 和带协议的（`https:`、`mailto:`，照网址的规矩看开头）不动。
@@ -148,6 +176,17 @@ mod tests {
 
     fn base() -> Url {
         Url::parse("https://w.example.com/a/b.html").unwrap()
+    }
+
+    #[test]
+    fn empty_header_cells_still_make_a_table() {
+        let out = tidy("|  | 2020 |\n|  | ---- |\n| Exports | 5 |", None);
+        assert_eq!(out, "|  | 2020 |\n| - | ---- |\n| Exports | 5 |");
+        // 正文里的空格子不动
+        assert_eq!(
+            tidy("| a | b |\n| - | - |\n|  | 5 |", None),
+            "| a | b |\n| - | - |\n|  | 5 |"
+        );
     }
 
     #[test]

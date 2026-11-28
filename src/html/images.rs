@@ -278,25 +278,34 @@ impl Index {
     }
 
     /// `before`（图前面的字）落在哪一段；从 `cursor` 往后找，找到了把 `cursor` 挪过去（图按顺序）。
+    /// 后面找不到的（图前面是正文里没有的字：电脑版、手机版各放一张，说明只写一次），算在上一张图那一段，
+    /// 不回头从开头找（前面有一样的字会对到前面去）。
     fn locate(&self, before: &str, cursor: &mut usize) -> Option<u32> {
         if before.is_empty() {
             return None;
         }
+        let paragraph_at = |end: usize| {
+            let i = self.starts.partition_point(|&s| s < end).saturating_sub(1);
+            self.paragraphs.get(i).copied()
+        };
         for n in [CONTEXT, SHORT_CONTEXT] {
             let needle = tail(before, n);
+            // 先从上一张图往后找；挨着的两张图，后一张前面的字有一截在上一张的位置之前，再放宽到那儿
             let from = (*cursor).min(self.all.len());
+            let mut back = from.saturating_sub(needle.len());
+            while !self.all.is_char_boundary(back) {
+                back -= 1;
+            }
             let hit = self.all[from..]
                 .find(&needle)
                 .map(|p| from + p)
-                .or_else(|| self.all.find(&needle));
+                .or_else(|| self.all[back..].find(&needle).map(|p| back + p));
             if let Some(pos) = hit {
-                let end = pos + needle.len();
-                *cursor = end;
-                let i = self.starts.partition_point(|&s| s < end).saturating_sub(1);
-                return self.paragraphs.get(i).copied();
+                *cursor = (pos + needle.len()).max(*cursor);
+                return paragraph_at(pos + needle.len());
             }
         }
-        None
+        (*cursor > 0).then(|| paragraph_at(*cursor)).flatten()
     }
 }
 

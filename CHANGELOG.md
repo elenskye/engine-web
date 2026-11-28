@@ -2,15 +2,50 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
-## v0.4.0（开发中）
+## v0.4.0（2026-11-28）
 
-站点规则、图、多页见 `ROADMAP.md`「v0.4.0」，发版时补全。另有花钱的规矩（2026-11-28）：
+**站点规则、文中的图、多页合并、认出验证页**。全部在本机做（站主定），不花钱（只用本机抓取，没真跑 Tavily）。做法见 `docs/decisions/0008`，范围和已知局限见 `ROADMAP.md`「v0.4.0」，接线见 `docs/toolkit.md`。
 
-- 钉 engine-core `v0.4.1`（git tag）。
-- `tools::Web` 多了 `ledger`（默认 `Ledger::Shared`）、`app` 和 `book()`；`toolkit_with` 用同一份账本定要不要问（engine-core `spend`：一次超过 $0.5、或 Tavily 最近 24 小时合计超过 $5）。真花了钱的 Tavily 调用记进 `<底>/engine-web/tavily-ledger.jsonl`。
-- `transport::Transport` 多了带默认的 `simulated()`；`Fake` 交 `true`，不记账。
-- `web_crawl`、`web_map` 的清单确认从 `always` 改成 `never`。命令行不用问的直接执行，记账名「命令行」。
-- **App 升级要改的**：用字面量建 `Web` 的补 `ledger`、`app`（或 `..Web::new(…)`）；开发版、测试设 `ledger: Ledger::At(底)` 或 `Off`；要先弹卡片的用 `prepare` 的 `needs_confirm()`、`why()`。
+### 公共接口
+
+- **`Article` 加了字段**（已有的不变）：
+  - `rule`：用上的站点规则（`arxiv`、`plos`、`aea`、`nature`、`wikipedia`、`github`、`weixin`）。
+  - `paper`：文献信息（`Paper`、`Author`、`PaperId`：题名、作者和机构、摘要、关键词、刊名卷期页、出版者、报告号、日期、DOI 等编号、PDF 网址），按网页里的 `citation_*`、PRISM、Dublin Core 读。
+  - `bot_check`：挡程序的验证页是哪一家（`Cloudflare`、`微信`……，认不出是 `unknown`）。
+  - `images`：文中的图（`Image`：网址、替代文字、图注、在第几段后面、第几页）。
+  - `next_page`：这一页里的下一页；`listing`：看着是列表页（有下一页也不合并）；`pages`：合并了几页时每页的网址。
+- `Block`、`Loc`、`Image` 加 `page`（只有合了几页时有）；`label()` 写成「第 2 页〈方法〉第 3 段」。
+- 多页：`fetch_article`（抓 + 取正文 + 接着抓下一页、合成一篇）、`follow`（第一页 App 自己抓的）、`Pages`、`FetchedArticle`、`Stopped`（`Limit { next }` 到了上限、`Failed { url, error }` 中途哪一页没取到）、`DEFAULT_MAX_PAGES`（10）、`MAX_PAGES`（20）。
+- `Error` 加 `BotCheck { by }`（种类 `bot_check`）。按种类穷举匹配的要补。
+- 花钱的规矩（总仓库 `decisions/0011`）：钉 engine-core `v0.4.1`；`tools::Web` 多了 `ledger`（默认 `Ledger::Shared`）、`app` 和 `book()`，`toolkit_with` 照账本定要不要问（一次超过 $0.5、或 Tavily 最近 24 小时合计超过 $5）；真花了钱的记进 `<底>/engine-web/tavily-ledger.jsonl`。`Transport` 多了带默认的 `simulated()`（`Fake` 交 `true`，不记账）。
+
+### 取正文的变化（不用规则的网页也有）
+
+v0.3.0 的旧真实页、v0.4 新抓的真实页、合成样本都跑过，比对的结果在 `HANDOFF.md`「测试」：正文的字一个不少，变的只有下面这几样。
+
+- **表格**（`src/html/tables.rs`）：跨行跨列的展开成格子；开头几行表头并成一行（「绝对量（元） / 2025 年」）；没有表头的拿第一行当表头（原来是一行空格子）；正文行里的行头 `<th>` 留在本行（原来被挪进表头）；只放图的行去掉、图挪到表前；`<caption>` 放到表前成一段（原来丢了）。原来行里格子数不一样的表整张挤成一串字（arXiv 论文页的表、统计局的表、ComputerBase 的参数表），现在是表。排版用的表（套着表的、只有一行的、有一格超过 300 字的、`role="presentation"`）不动。
+- 粗体、斜体头尾的空白挪到外面：「** TOP 1 **」「**Received: **」这类原来不成粗体。
+- 标题末尾和站名、域名一样的那段去掉（「PEP 8 – Style Guide for Python Code | peps.python.org」）；文献页的标题照 `citation_title`。
+- 作者整个套在括号里的去掉括号（@IT 的「[村上純一，＠IT]」）。
+- 文献页参考文献后面的 Google Scholar 这类查找链接去掉。
+- 表头里空的格子，分隔行补成「-」（原来「|  | ---- |」不成表）。
+- 段号：表格整理以后，表后面的段号可能和 v0.3.0 差一两段。还没有 App 存过 v0.3 的位置。
+
+### 工具清单
+
+| 工具 | 变化 |
+| --- | --- |
+| `web_fetch` | 加 `max_pages`（默认 10，1–20；1 = 不接着抓）；出错加 `bot_check`，`via: auto` 见到它改用 Tavily；结果开头加「文献：」几行、「多页：合成了 N 页」、停在哪、下一页（列表页写明没有合并），末尾列「文中的图」（前 20 张）；`data` 加 `rule`、`paper`、`images`、`next_page`、`listing`、`pages`、`stopped` |
+| `web_find` | 只给网址时也接着抓下一页（`max_pages`），位置带页；出错加 `bot_check` |
+| `web_extract` | 出错加 `bot_check`；结果开头写下一页（存好的网页只读这一页），末尾列「文中的图」 |
+| `web_crawl`、`web_map` | 确认从 `always` 改成 `never`（照花钱的规矩，不另问） |
+
+### App 升级要改什么
+
+- `Error` 穷举匹配补 `BotCheck`；见到 `bot_check` 时照工具的提示改用 Tavily，或请用户在浏览器里打开。
+- 用字面量建 `Web` 的补 `ledger`、`app`（或 `..Web::new(…)`）；开发版、测试设 `ledger: Ledger::At(底)` 或 `Off`；要先弹卡片的用 `prepare` 的 `needs_confirm()`、`why()`。
+- 多页合并后 `offset` 接着取会把几页重抓一遍（引擎不缓存）：App 要缓存就按网址缓存 `web_fetch` 的结果。
+- 依赖没有新增。
 
 ## v0.3.0（2026-11-27）
 

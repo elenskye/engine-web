@@ -1,9 +1,12 @@
 //! `article` 模式抽正文前的清理：去掉隐藏的、读屏专用的、页内跳转链接、站点地标、空的格式元素；
-//! 把 `<pre>` 里的换行（`<br>`、逐行的 `<div>`）写成真的换行，转 Markdown 时代码不挤成一行。
+//! 把 `<pre>` 里的换行（`<br>`、逐行的 `<div>`）写成真的换行，转 Markdown 时代码不挤成一行；
+//! 粗体、斜体头尾的空白挪到外面（不然转出来不成粗体）。
 //! 退回整个 `<body>` 时另外去掉页眉、导航（`strip_chrome`）。
 
 use super::{BLOCK, SKIP, hidden, name_of};
 use dom_query::{Document, NodeRef};
+use regex::Regex;
+use std::sync::OnceLock;
 
 /// 站点的页眉、导航、页脚、侧栏这类地标（`role`）。
 const CHROME_ROLES: &[&str] = &[
@@ -40,6 +43,9 @@ pub(super) fn prepare(html: &str) -> String {
     for pre in doc.select("pre").nodes() {
         changed |= flatten_pre(pre);
     }
+    for node in doc.select("strong, b, em, i").nodes() {
+        changed |= edge_spaces(node);
+    }
     // 只有协议、后面是空的链接（`mailto:`）：Readability 会把它当相对网址拼到网页网址后面，去掉 href 只留文字
     for a in doc.select("a[href]").nodes() {
         if a.attr("href").is_some_and(|h| empty_scheme(&h)) {
@@ -52,6 +58,32 @@ pub(super) fn prepare(html: &str) -> String {
     } else {
         html.to_string()
     }
+}
+
+/// 粗体、斜体里头尾的空白挪到外面：`<strong> TOP 1 </strong>` 转出来是「** TOP 1 **」，
+/// 照 Markdown 的规矩记号里面挨着空格就不算粗体（公众号、PLOS 的「**Received: **」）。交回改没改。
+fn edge_spaces(node: &NodeRef) -> bool {
+    static LEAD: OnceLock<Regex> = OnceLock::new();
+    static TRAIL: OnceLock<Regex> = OnceLock::new();
+    let text = node.text();
+    let lead = text.starts_with(char::is_whitespace);
+    let trail = text.ends_with(char::is_whitespace);
+    if !(lead || trail) || text.trim().is_empty() {
+        return false;
+    }
+    let mut html = node.inner_html().to_string();
+    if lead {
+        let re = LEAD.get_or_init(|| Regex::new(r"^((?:<[^>]*>)*)(?:\s|&nbsp;)+").unwrap());
+        html = re.replace(&html, "$1").into_owned();
+        node.before_html(" ");
+    }
+    if trail {
+        let re = TRAIL.get_or_init(|| Regex::new(r"(?:\s|&nbsp;)+((?:</?[^>]*>)*)$").unwrap());
+        html = re.replace(&html, "$1").into_owned();
+        node.after_html(" ");
+    }
+    node.set_html(html);
+    true
 }
 
 /// `<pre>` 里有 `<br>` 或块级元素（逐行一个 `<div>` 的代码高亮）时，换成带换行的纯文字。

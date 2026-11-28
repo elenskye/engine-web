@@ -87,3 +87,6 @@ https://www.computerbase.de/artikel/gaming/anno-117-erwachen-des-deltas-benchmar
 https://www.computerbase.de/artikel/gehaeuse/cooler-master-haf-ii-500-test.100004/
 https://users.rust-lang.org/t/whats-your-2026-wish-list-for-rust/137259
 https://users.rust-lang.org/t/whats-your-2026-wish-list-for-rust/137259?page=2
+# Phase 5（2026-11-28）：GitHub 的 pull request（短的、中间缺 697 条的长 RFC）
+https://github.com/BurntSushi/ripgrep/pull/1170
+https://github.com/rust-lang/rfcs/pull/2457

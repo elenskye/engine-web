@@ -168,5 +168,6 @@ engine-web 是 Peck、Pith、Pomelo 共用的网页引擎（独立 Rust 库）�
   | `CHANGELOG.md` | 每个发出去的版本：公共接口和工具清单的变化、App 升级要改什么 |
   | `docs/design.md` | 设计稿：现状、工具清单、Rust 接口、抓取、取正文、Tavily、find、迁移、样本、分工 |
   | `docs/toolkit.md` | 工具包的接线说明 |
+  | `docs/web-capabilities.md` | 和别家 Harness、三家 App 的网页能力对比，之后怎么开发（过时了重写） |
   | `docs/decisions/` | 选型决定，一事一文 |
   | `THIRD_PARTY.md` | 第三方依赖 |

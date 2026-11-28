@@ -81,7 +81,7 @@ pub fn follow(
     cancel: &Cancel,
     mut load: impl FnMut(&str) -> Result<(String, Article), Error>,
 ) -> Result<Pages, Error> {
-    if max_pages <= 1 || first.next_page.is_none() || listing(&first) {
+    if max_pages <= 1 || first.next_page.is_none() || first.listing {
         return Ok(Pages {
             article: first,
             stopped: None,
@@ -138,14 +138,6 @@ pub fn follow(
 /// 去掉 `#…`，比网址用。
 fn plain(url: &str) -> String {
     url.split('#').next().unwrap_or(url).to_string()
-}
-
-/// 列表页：链接的字占了正文（分段的字，不算空白）的一半以上。
-fn listing(a: &Article) -> bool {
-    let count = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
-    let total: usize = a.blocks.iter().map(|b| count(&b.text)).sum();
-    let linked: usize = a.links.iter().map(|l| count(&l.text)).sum();
-    total > 0 && linked * 2 > total
 }
 
 /// 几页合成一篇。

@@ -90,6 +90,10 @@ pub struct Article {
     pub images: Vec<Image>,
     /// 这一页里找到的「下一页」（同一篇文章的下一页，不是下一篇）。
     pub next_page: Option<String>,
+    /// 有下一页、看着又是列表页（搜索结果、新闻列表、论坛首页这类），不合并：
+    /// 链接的字占了正文一半以上；或者网页没说自己是文章（`og:type`、JSON-LD），正文又是一条条短条目。
+    /// 没有下一页、用上了站点规则的总是 `false`。
+    pub listing: bool,
     /// 合并了几页时每页的网址（第 1 页在前）；没合并时是空的。
     pub pages: Vec<String>,
 }

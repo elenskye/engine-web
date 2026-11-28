@@ -213,6 +213,9 @@ pub(super) fn render(
     if !article.images.is_empty() {
         data["images"] = json!(article.images);
     }
+    if article.listing {
+        data["listing"] = json!(true);
+    }
     if let Some(next) = &article.next_page {
         data["next_page"] = json!(next);
     }
@@ -292,9 +295,11 @@ pub(super) fn page_lines(article: &Article, stopped: Option<&Stopped>) -> Vec<St
         )),
         None if article.pages.len() <= 1 => {
             if let Some(next) = &article.next_page {
-                lines.push(format!(
-                    "下一页：{next}（没有接着抓：max_pages 是 1，或这是列表页；要读就用这个网址再调一次）"
-                ));
+                lines.push(if article.listing {
+                    format!("下一页：{next}（这一页看着是列表页，没有接着抓、合并；要看就用这个网址再调一次）")
+                } else {
+                    format!("下一页：{next}（max_pages 是 1，没有接着抓；要读就用这个网址再调一次）")
+                });
             }
         }
         None => {}

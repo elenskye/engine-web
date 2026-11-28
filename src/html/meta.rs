@@ -5,6 +5,7 @@ use crate::{Block, Link};
 use dom_query::Document;
 use regex::Regex;
 use std::sync::OnceLock;
+use url::Url;
 
 pub(super) struct Meta {
     pub title: String,
@@ -49,8 +50,10 @@ impl Meta {
         let some = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         Parts {
             title,
-            // 作者里一个字也没有的（人民网 meta 里填的是编号 `103977`）不是作者
-            byline: some(self.byline).filter(|b| b.chars().any(char::is_alphabetic)),
+            // 作者里一个字也没有的（人民网 meta 里填的是编号 `103977`）不是作者；整个套在括号里的去掉括号（@IT）
+            byline: some(self.byline)
+                .map(|b| unbracket(&b))
+                .filter(|b| b.chars().any(char::is_alphabetic)),
             published: some(self.published),
             site: some(self.site),
             lang: some(self.lang),
@@ -63,6 +66,7 @@ impl Meta {
             bot_check: None,
             images: Vec::new(),
             next_page: None,
+            listing: false,
         }
     }
 }
@@ -131,9 +135,87 @@ fn title_parts(title: &str) -> Vec<String> {
         .collect()
 }
 
+/// 标题末尾的站名去掉：分隔符（` | `、` - `、`_`、`丨`、`--` 这类）后面那段和站名、或者和网站的域名一样才去掉
+/// （「Announcing Rust 1.100.0 | Rust Blog」「PEP 8 – Style Guide | peps.python.org」「鹏程万里-新华网」）。
+/// 去掉以后不到两个字的不去。
+pub(super) fn without_site(title: &str, site: Option<&str>, base: Option<&Url>) -> String {
+    const SEPARATORS: &[&str] = &["|", "｜", "丨", "-", "–", "—", "·", "_", "::", "»", "/"];
+    let host = base
+        .and_then(Url::host_str)
+        .map(|h| h.trim_start_matches("www.").to_string());
+    let names = [
+        site.map(str::trim).map(str::to_string),
+        host.clone(),
+        host.map(|h| format!("www.{h}")),
+    ];
+    for name in names.iter().flatten().filter(|n| !n.is_empty()) {
+        let cut = title.len().saturating_sub(name.len());
+        if cut == 0 || !title.is_char_boundary(cut) || !title[cut..].eq_ignore_ascii_case(name) {
+            continue;
+        }
+        let spaced_after = title[..cut].ends_with(char::is_whitespace);
+        let head = title[..cut].trim_end();
+        for sep in SEPARATORS {
+            if let Some(rest) = head.strip_suffix(sep) {
+                // 前后都不带空格的（「鹏程万里-新华网」）只认中文这类站名：「COVID-19」不是标题加站名
+                let spaced = spaced_after || rest.ends_with(char::is_whitespace);
+                if !spaced && name.is_ascii() {
+                    continue;
+                }
+                let rest = rest.trim_end().trim_end_matches('-').trim_end();
+                if rest.chars().count() >= 2 {
+                    return rest.to_string();
+                }
+            }
+        }
+    }
+    title.to_string()
+}
+
+/// 整个套在一对括号里的（`[村上純一，＠IT]`、`【记者 林晓雨】`）去掉括号；中间还有括号的不动。
+fn unbracket(byline: &str) -> String {
+    for (open, close) in [('[', ']'), ('【', '】'), ('［', '］')] {
+        if let Some(inner) = byline
+            .strip_prefix(open)
+            .and_then(|b| b.strip_suffix(close))
+            .filter(|b| !b.contains(open) && !b.contains(close))
+        {
+            return inner.trim().to_string();
+        }
+    }
+    byline.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn site_names_at_the_end_of_titles_are_dropped() {
+        let url = Url::parse("https://www.news.cn/x.html").unwrap();
+        let t = |title: &str, site: Option<&str>| without_site(title, site, Some(&url));
+        assert_eq!(
+            t("Announcing Rust 1.100.0 | Rust Blog", Some("Rust Blog")),
+            "Announcing Rust 1.100.0"
+        );
+        assert_eq!(
+            t("创意微视频丨鹏程万里-新华网", Some("新华网")),
+            "创意微视频丨鹏程万里"
+        );
+        assert_eq!(t("A page – news.cn", None), "A page");
+        assert_eq!(
+            t("“外企”的逻辑 --经济·科技--人民网", Some("人民网")),
+            "“外企”的逻辑 --经济·科技"
+        );
+        // 站名不在最后、没有分隔符、只剩站名的：不动
+        assert_eq!(
+            t("Rust Blog | Announcing", Some("Rust Blog")),
+            "Rust Blog | Announcing"
+        );
+        assert_eq!(t("serde - Rust", None), "serde - Rust");
+        assert_eq!(t("新华网", Some("新华网")), "新华网");
+        assert_eq!(t("COVID-19", Some("19")), "COVID-19");
+    }
 
     #[test]
     fn bylines_without_any_letter_are_dropped() {
@@ -148,6 +230,14 @@ mod tests {
         assert_eq!(parts(meta(" 103977 ")).byline, None);
         assert_eq!(parts(meta(" 林晓雨 ")).byline.as_deref(), Some("林晓雨"));
         assert_eq!(parts(meta("A. Moss")).byline.as_deref(), Some("A. Moss"));
+        assert_eq!(
+            parts(meta("[村上純一（PwC），＠IT]")).byline.as_deref(),
+            Some("村上純一（PwC），＠IT")
+        );
+        assert_eq!(
+            parts(meta("[A] and [B]")).byline.as_deref(),
+            Some("[A] and [B]")
+        );
     }
 
     #[test]

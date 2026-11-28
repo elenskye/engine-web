@@ -1,6 +1,6 @@
 # engine-web 设计稿
 
-> v0.3.0：§1 的六个工具、§2、§3、§4、§5、§6 是现在的实现；别的是草案，各版本的 Phase 1 定稿，公共接口的变化由本机 Claude 审。范围和分工见 `docs/decisions/0001`。工具清单、调用上下文、错误、费用和 find 的格式照 engine-core 的设计稿（钉 tag `v0.2.0`）。
+> v0.4.0：§1 的六个工具、§2、§3、§4、§5、§6 是现在的实现；别的是草案，各版本的 Phase 1 定稿，公共接口的变化由本机 Claude 审。范围和分工见 `docs/decisions/0001`。工具清单、调用上下文、错误、费用和 find 的格式照 engine-core 的设计稿（钉 tag `v0.2.0`）。
 
 ## 0. 现状：三家各写了一套
 
@@ -77,7 +77,7 @@ pub fn find(article: &Article, q: &engine_core::find::Query, under: Option<&[Str
 pub fn fetch_article(url: &str, fetch: &FetchOptions, transport: &dyn Transport, cancel: &Cancel, extract: &ExtractOptions, max_pages: usize) -> Result<FetchedArticle, Error>;
 pub fn follow(first: Article, url: &str, max_pages: usize, cancel: &Cancel, load: impl FnMut(&str) -> Result<(String, Article), Error>) -> Result<Pages, Error>;
 pub enum Stopped { Limit { next: String }, Failed { url: String, error: Error } }
-// Article 加的（v0.4，不改已有的）：rule、paper、bot_check、images、next_page、pages；Block、Loc、Image 加 page（只有合了几页时有）
+// Article 加的（v0.4，不改已有的）：rule、paper、bot_check、images、next_page、listing、pages；Block、Loc、Image 加 page（只有合了几页时有）
 
 // v0.3：抓取（src/fetch.rs、src/transport.rs）
 pub fn fetch(url: &str, opts: &FetchOptions, transport: &dyn Transport, cancel: &Cancel) -> Result<Fetched, Error>;
@@ -142,10 +142,10 @@ pub mod tools { pub struct Web { pub fetch: FetchOptions, pub transport: Arc<dyn
     - `needs_js` 多一条：正文几乎是空的（不到 20 字）而有脚本（只有一两个 `type="module"` 的单页应用、脚本跳转页）。脚本在原 HTML 里数，不分大小写，JSON-LD 这类数据块不算。
 - **Pith 的「全部文字」作 `mode: full`**：不抽正文，整棵树的文字都要，表格一行一行出、格子用制表符隔开；用来核对摘录。Pith 接入时用这个模式。做法见 `docs/decisions/0003`。
 - **Pomelo 的「找不到正文」**：引擎不报错，交回空正文和 `needs_js`，由 App 决定怎么说；`web_extract` 工具在正文为空时交 `no_article`。
-- **表格、链接、代码块不丢**：`dom_query` 的 Markdown 转换在样本上逐项核对；丢了的补规则。
-- **元数据**：Readability 读 meta 和 JSON-LD 的那一套，两种模式一样。标题：Readability 的 → `<title>` → 第一个 `h1`；Readability 取的是 `<title>` 里站名那一段（最后一段，或等于 `og:site_name`）时改用第一段；标题是「唯一的 h1 + 分隔符 + 别的」时，h1 在正文里（或页面没有 `main`、`article`）就用 h1（`配置文件 · Lumen 文档`），h1 在正文外（mdBook 菜单栏里的书名）就用别的那段。作者（一个字也没有的编号不算）、发布日期、站名（`og:site_name` 等）、语言。
+- **表格、链接、代码块不丢**：`dom_query` 的 Markdown 转换在样本上逐项核对；丢了的补规则。表格先整理成规整的（v0.4，`src/html/tables.rs`）：跨行跨列展开、几行表头并成一行、没有表头的拿第一行当表头、行头留在本行、只放图的行和 `<caption>` 挪到表前；排版用的表（套着表的、只有一行的、有一格超过 300 字的）不动。粗体、斜体头尾的空白挪到外面（不然不成粗体）。
+- **元数据**：Readability 读 meta 和 JSON-LD 的那一套，两种模式一样。标题：Readability 的 → `<title>` → 第一个 `h1`；Readability 取的是 `<title>` 里站名那一段（最后一段，或等于 `og:site_name`）时改用第一段；标题是「唯一的 h1 + 分隔符 + 别的」时，h1 在正文里（或页面没有 `main`、`article`）就用 h1（`配置文件 · Lumen 文档`），h1 在正文外（mdBook 菜单栏里的书名）就用别的那段。最后，末尾一段和站名或域名一样的去掉（v0.4）。作者（一个字也没有的编号不算，整个套在括号里的去掉括号）、发布日期、站名（`og:site_name` 等）、语言。
 - **站点规则和文献信息**（v0.4，`docs/decisions/0008`）：认得出的站（arXiv 摘要页、PLOS、AEA、Nature、维基百科、GitHub、微信公众号）先按规则选正文的根（GitHub 的 issue、代码文件从网页的 JSON 数据块拼）、去掉站点噪声，选不到就退回上面的做法；有 `citation_*` 或 PRISM 学术元数据的网页另交 `paper`（两种模式一样），`article` 模式顺带去掉参考文献后面的 Google Scholar、CAS 查找链接。代码在 `src/html/sites/`、`src/html/paper.rs`。
-- **验证页、图、下一页**（v0.4）：正文很短、像挡程序的验证页的记在 `bot_check`（`src/html/bot.rs`），工具报 `bot_check`；文中的图列进 `images`（`src/html/images.rs`，网址、说明、在第几段后，不改正文）；「下一页」记在 `next_page`（`src/html/next.rs`，同一网站、页号加一），`fetch_article`、`web_fetch`、`web_find` 接着抓、合成一篇（`src/pages.rs`）。
+- **验证页、图、下一页**（v0.4）：正文很短、像挡程序的验证页的记在 `bot_check`（`src/html/bot.rs`），工具报 `bot_check`；文中的图列进 `images`（`src/html/images.rs`，网址、说明、在第几段后，不改正文）；「下一页」记在 `next_page`（`src/html/next.rs`，同一网站、页号加一），`fetch_article`、`web_fetch`、`web_find` 接着抓、合成一篇（`src/pages.rs`）；看着是列表页的记 `listing`，不合并。
 - **分段（`blocks`）**：见 §6。
 - **Markdown、纯文本、JSON、XML**：原样交回（Peck 的做法）。Markdown 的标题是第一个一级标题，分段按 Markdown 切；别的按空行切。
 

@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.3.0 已发**（tag `v0.3.0`，2026-11-27）：取正文、抓取、Tavily 搜索，六个工具。正在做 **v0.4.0 站点规则、文章里的图、多页合并**（Phase 1、2 完成，下一步 Phase 3）。原 v0.4.0 接 Peck 和 v0.5.0 对调（2026-11-28 站主定：Peck 还在开发）。
+现在：**v0.4.0 已发**（tag `v0.4.0`，2026-11-28）：取正文、抓取、Tavily 搜索，站点规则、文中的图、多页合并、认出验证页，六个工具。下一版还没排：候选和三家 App 的需求见 `docs/web-capabilities.md`「之后怎么开发」，由站主定做什么、先做什么。原 v0.4.0 接 Peck 和 v0.5.0 对调（2026-11-28 站主定：Peck 还在开发）。
 
 分工见 `CLAUDE.md`「二」和 `docs/decisions/0001`：云端 Claude 做标「云端」的 Phase（在 `cloud/v<主>.<次>` 分支上），本机做标「本机」的；本机 Claude 审核、合并、commit、打 tag。
 
@@ -11,7 +11,7 @@
 | v0.1.0 | 计划、设计稿、骨架 | 本机 | 完成（没打 tag） |
 | v0.2.0 | **取正文**：字节 → Markdown 正文（表格、链接、代码块不丢）、标题作者日期站名、编码识别、类型判断、「可能要开 JavaScript」提示、`article` / `full` 两种模式；`web_extract`、`web_find`；工具包和命令行 | 云端为主 | **已发**（2026-11-27） |
 | v0.3.0 | **抓取和搜索**：`web_fetch`（跳转、超时、大小上限、内网检查、解压 gzip / br）；Tavily 的搜索、取页、爬站、站内地图（`web_search`、`web_crawl`、`web_map`）；报价和 `Usage`；模拟服务 | 本机（站主 2026-11-27 定） | **已发**（2026-11-27） |
-| v0.4.0 | **站点规则、图、多页**：文献页（arXiv、期刊、工作论文和智库）、维基百科、GitHub 的 README 和 issue、微信公众号文章；文章里的图；多页文章自动合并（原 v0.5）；认出挡程序的验证页 | 本机（站主 2026-11-28 定） | 在做：Phase 1–4 完成 |
+| v0.4.0 | **站点规则、图、多页**：文献页（arXiv、期刊、工作论文和智库）、维基百科、GitHub 的 README、issue 和 PR、微信公众号文章；文章里的图；多页文章自动合并（原 v0.5）；认出挡程序的验证页；表格整理 | 本机（站主 2026-11-28 定） | **已发**（2026-11-28） |
 | v0.5.0 | 接 Peck：`harness/tools/web.rs` 的抓取和取正文、`gateway/search.rs` 的 Tavily（原 v0.4） | 本机（Peck 仓库） | 大纲 |
 | v0.6.0 | 接 Pomelo：`youzi/files.rs::fetch_page`、`youzi/office.rs::web_article`、`youzi/skills/web.rs`、`pub2md/search.rs` | 本机（Pomelo 仓库） | 大纲 |
 | v0.7.0 | 接 Pith：`research/download.rs` 的抓取、`research/content.rs` 的网页取字、`research/tavily.rs` | 本机（Pith 仓库） | 大纲 |
@@ -19,7 +19,7 @@
 
 每一版都是「新增功能」：分 Phase，只在最后一个 Phase 收尾时打 tag。App 接入是 App 自己的一个版本，程度到时问站主；同一个 App 一次只接一个引擎。
 
-## v0.4.0 站点规则、文章里的图、多页合并（在做，本机：Phase 1–4 完成）
+## v0.4.0 站点规则、文章里的图、多页合并（已发，本机）
 
 全部在本机做（站主 2026-11-28 定）。不花钱：只用本机抓取，不真跑 Tavily。真实页只用国际上程序拿得到的，中国大陆有网络问题的网站不抓、不作样本（站主 2026-11-28 定）。
 
@@ -50,10 +50,29 @@
 | 2 文献页 | 通用的 `citation_*`、PRISM、Dublin Core 元数据 → `paper`；arXiv、PLOS、AEA、Nature 的规则；工具结果里的「文献」几行 | 每站合成页 + 几页真实页，元数据逐项对 | 完成（2026-11-28） |
 | 3 百科、代码站、公众号 | 维基百科、GitHub（README、issue）、微信公众号的规则 | 同上 | 完成（2026-11-28）：另加了 GitHub 的代码文件；长 issue 中间没放进网页的写明几条、给接口网址（站主提问定） |
 | 4 图与多页 | `images`：懒加载的 `data-src`、`srcset` 取最大的、`figcaption`、去掉图标和 1×1 的统计图、记所在段；认下一页；`fetch_article`（抓 + 取正文 + 合并）；`web_fetch`、`web_find` 加 `max_pages`；工具结果末尾列「文中的图」（前 20 张，多的写还有几张）；认出挡程序的验证页（`bot_check`） | 合成的多页文章和几篇真实的；模拟服务测跟页、停下、取消 | 完成（2026-11-28）：现网合过 @IT 3 页、ComputerBase 4 页、Discourse 7 页；Hacker News 认成列表页不合 |
-| 5 真实核对与收尾 | `docs/real-pages.txt` 的旧网址全部重跑：没用上规则的页，正文和 v0.3.0 逐字一样；用上规则的逐页看；文档（design、toolkit、CHANGELOG、README、工具清单）；`./scripts/check.sh` 两种配置都过；打 tag | 发 v0.4.0 | |
+| 5 真实核对与收尾 | `docs/real-pages.txt` 的旧网址全部重跑：没用上规则的页，正文和 v0.3.0 逐字一样；用上规则的逐页看；文档（design、toolkit、CHANGELOG、README、工具清单）；`./scripts/check.sh` 两种配置都过；打 tag | 发 v0.4.0 | 完成（2026-11-28）：旧网址重抓到 58 页，和 v0.3.0 比没用上规则的一字不差；HANDOFF 留下的问题修了 GitHub 的 PR 页、表格（跨行跨列、没有表头、只放图的行）、列表页不合并、图的段号往回跳、粗体的空格、标题末尾的站名、作者的括号，修不了的移进下面「已知局限」 |
+
+## 已知局限
+
+确认修不了、又不影响用的（站主 2026-11-28 定：从 HANDOFF 移到这里）。能修的写在下面「以后」。
+
+| 局限 | 为什么 | 怎么办 |
+| --- | --- | --- |
+| 公众号时不时回验证页（同一篇文章这次能抓、下次回「环境异常」） | 微信挡程序；引擎不绕过网站的防护 | 照实报 `bot_check`，模型改用 Tavily 或请用户在浏览器里打开 |
+| 知网、万方、维普、PubMed 的文献页 | 程序拿不到真实页（证书、验证码、脚本外壳、cookie 验证，`decisions/0008`） | 站主从浏览器存下来，或 App 渲染后交给 `web_extract`；PubMed 的文献走 PMC |
+| Nature 这类先跳到别的子域名设 cookie 的，默认停在第一跳 | 同站只认「只差 `www.`」，引擎不存 cookie（归 App） | 用户自己给的网址 App 放开 `follow_other_sites`；模型调用时换 `via: tavily` |
+| 合了几页时用 `offset` 接着取会重抓几页 | 引擎不缓存（归 App） | App 按网址缓存；以后可以加 App 持有的缓存（「以后」） |
+| Tavily 取页没有标题、代码块被拍成一行；站内地图在有的站上很浅 | Tavily 交回的就是这样（取页只有网址和正文） | 要标题、要代码就本机抓 |
+| 门户页退回整个 `<body>` 后，`<div>` 写的导航还在 | 门户页不是文章，Readability 抽不出正文，通用的办法分不清导航和内容 | 门户页本来不该当文章读；要内容就读它链到的文章 |
+| `full` 模式把页面外框的 `<h*>` 当小标题 | `full` 是全部文字，和 Pith 旧的 `html_text` 逐字一致（`decisions/0003`） | 要正文用 `article` 模式 |
+| 只有一行的表照旧带一行空表头 | 只有一行的表多半是排版用的，改了会动 Readability 的判断（v0.4 Phase 5 试过，丢过脚注） | 不影响读：字都在 |
+| 维基百科信息框开头只有一格的行（「Location」这类）成了表前加粗的一段 | Markdown 的表头不能空，这是有意的写法 | — |
+| 标题末尾的站名只在网页写了站名（`og:site_name`）或就是域名时去掉 | 不猜站名，免得把标题本身切掉 | — |
+| 带站名的作者照网页写（@IT 的「村上純一（PwC），＠IT」） | 网页的 meta 就这么写 | — |
 
 ## 以后（没排版本）
 
+- 引擎的候选（缓存、按问题挑段落、段落的稳定编号、网址规则和 robots.txt、DeepSeek 搜索、后备和渲染的接口、arXiv 网页版公式写两遍、一次取几个网址）和三家 App 接入的建议：见 `docs/web-capabilities.md`「之后怎么开发」。站主定做哪几样、排哪一版。
 - 知网、万方、维普的文献页，PubMed：程序拿不到真实页（`decisions/0008`）。能拿到真实页时再做：站主从浏览器存，或 App（Peck 的 WebKit）渲染后交给 `web_extract`。
 
 ## v0.3.0 抓取和搜索（已发，本机）
@@ -90,5 +109,5 @@
 
 - [ ] v0.2.0：把几份常看的网页存下来（浏览器的「存储为…」，格式选网页源码，不要网页归档），在本仓库目录的终端里跑 `cargo run -q --bin engine-web -- call web_extract '{"file":"<路径>","url":"<网址>"}'`，看正文对不对、有没有把导航和广告当正文；再把 `web_extract` 换成 `web_find`、加 `"query":"<文章里的一句话>"`，看找到的段落对不对。本机已核对过的 63 页的结果在 `local/out/`（每页一个 `.article.md`），也可以直接翻。
 - [ ] v0.3.0：在本仓库目录跑 `cargo run -q --bin engine-web -- call web_fetch '{"url":"<常看的网页>"}'`，看正文对不对；再跑 `ENGINE_KEY_TAVILY="$(cat ~/Documents/Dataset/Pomelo/key/tavily)" cargo run -q --bin engine-web -- call web_search '{"query":"<一个问题>"}' --yes`，看结果和 `usage` 里的花费；爬站 `web_crawl` 不加 `--yes` 应当只报价。
-- [ ] v0.4.0：在本仓库目录跑 `cargo run -q --bin engine-web -- call web_fetch '{"url":"https://arxiv.org/abs/1706.03762"}'`，看开头「文献：」几行（作者、出处、编号、PDF）和正文（摘要、Comments 那几项、提交记录）对不对；再换一篇你常看的期刊文章（Nature、PLOS、AEA 这类）看「文献」几行和正文开头有没有菜单、指标这类杂项。再看 Phase 3、4 的：`call web_fetch '{"url":"https://en.wikipedia.org/wiki/World_Bank"}'` 看信息框是不是两列的表、角标和参考文献对不对得上；`'{"url":"https://github.com/BurntSushi/ripgrep/issues/176"}'` 看每条回复的作者时间、中间缺的那一行；`'{"url":"https://www.computerbase.de/artikel/gaming/anno-117-erwachen-des-deltas-benchmark-test.100089/"}'` 看是不是合成了 4 页、结果末尾「文中的图」的网址能不能打开；`'{"url":"https://pubmed.ncbi.nlm.nih.gov/34265844/"}'` 应当报 `bot_check`；再找一篇公众号文章试（有时会报 `bot_check`，那是微信回了验证页）。
+- [ ] v0.4.0：在本仓库目录跑 `cargo run -q --bin engine-web -- call web_fetch '{"url":"https://arxiv.org/abs/1706.03762"}'`，看开头「文献：」几行（作者、出处、编号、PDF）和正文（摘要、Comments 那几项、提交记录）对不对；再换一篇你常看的期刊文章（Nature、PLOS、AEA 这类）看「文献」几行和正文开头有没有菜单、指标这类杂项。再看 Phase 3、4 的：`call web_fetch '{"url":"https://en.wikipedia.org/wiki/World_Bank"}'` 看信息框是不是两列的表、角标和参考文献对不对得上；`'{"url":"https://github.com/BurntSushi/ripgrep/issues/176"}'` 看每条回复的作者时间、中间缺的那一行，`'{"url":"https://github.com/rust-lang/rfcs/pull/2457"}'` 看 PR 的合并人、代码评审的回复写了哪个文件、中间缺 697 条那一行；`'{"url":"https://arxiv.org/html/1706.03762v7"}'` 看表 1、表 2 是不是成了表；`'{"url":"https://www.computerbase.de/artikel/gaming/anno-117-erwachen-des-deltas-benchmark-test.100089/"}'` 看是不是合成了 4 页、结果末尾「文中的图」的网址能不能打开；`'{"url":"https://pubmed.ncbi.nlm.nih.gov/34265844/"}'` 应当报 `bot_check`；再找一篇公众号文章试（有时会报 `bot_check`，那是微信回了验证页）。
 - [ ] v0.5.0：Peck 正式版里让模型搜一次、读一页，引用的网址对；内网地址被拒。

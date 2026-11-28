@@ -104,6 +104,7 @@
         }
       },
       "next_page": {"type": "string", "description": "最后一页里找到的下一页（没接着抓时有）"},
+      "listing": {"type": "boolean", "description": "这一页看着是列表页（搜索结果、新闻列表这类），有下一页也没有合并"},
       "pages": {"type": "array", "items": {"type": "string"}, "description": "合并了几页时每页的网址"},
       "stopped": {"type": "object", "description": "没接着抓完的原因：reason 是 limit（到了 max_pages，next 是下一页）或 failed（url 那一页没取到，error 是种类）"}
     },

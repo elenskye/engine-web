@@ -15,6 +15,7 @@ mod meta;
 mod next;
 mod paper;
 mod sites;
+mod tables;
 
 use crate::blocks;
 use crate::{Block, ExtractOptions, Link, Mode};
@@ -43,6 +44,8 @@ pub(crate) struct Parts {
     pub images: Vec<crate::Image>,
     /// 这一页里的「下一页」（`next::next_page`）。
     pub next_page: Option<String>,
+    /// 看着是列表页（`next::listing`）。
+    pub listing: bool,
 }
 
 /// 不读的元素（Pith 的 `SKIP`）：`full` 模式走树、`<pre>` 取字时跳过。
@@ -131,8 +134,15 @@ pub(crate) fn extract(html: &str, base: Option<&Url>, opts: &ExtractOptions) -> 
         }
     }
     parts.paper = paper;
+    parts.title = parts
+        .title
+        .map(|t| meta::without_site(&t, parts.site.as_deref(), base));
     parts.bot_check = bot::detect(original, parts.title.as_deref(), &parts.markdown);
     parts.next_page = base.and_then(|b| next::next_page(&page, b));
+    // 有下一页才要分是不是列表页；用上站点规则的是内容页（GitHub 的 PR 每条回复一个小标题，像条目）
+    parts.listing = parts.next_page.is_some()
+        && site.is_none()
+        && next::listing(&page, &parts.blocks, &parts.links, parts.paper.is_some());
     // 站点自己写的元数据（公众号名、发布时间这类）最后盖上
     if let (Some(meta), Some(url)) = (site.and_then(|s| s.meta), base) {
         let m = meta(&page, url);
@@ -164,6 +174,7 @@ fn article(html: &str, base: Option<&Url>, min_chars: usize, site: Option<&sites
         Some(sites::Narrowed::Page(page)) => page,
         None => cleaned,
     };
+    let cleaned = with_tables(cleaned);
     let base_str = base.map(Url::as_str);
     let parsed =
         dom_smoothie::Readability::new(cleaned.as_str(), base_str, Some(readability_config()))
@@ -224,11 +235,22 @@ fn article(html: &str, base: Option<&Url>, min_chars: usize, site: Option<&sites
     parts
 }
 
+/// 整理表格（`tables`）；一张都没改就原样交回。
+fn with_tables(html: String) -> String {
+    let doc = Document::from(html.as_str());
+    if tables::normalize(&doc.root()) {
+        doc.html().to_string()
+    } else {
+        html
+    }
+}
+
 /// 站点规则选出了正文的根：直接转 Markdown（不再过 Readability），元数据照通用做法读。
 fn from_root(html: &str, cleaned: &str, fragment: &str, base: Option<&Url>) -> Parts {
     let doc = Document::from(fragment);
     let body = doc.select("body");
     let root = body.nodes().first().cloned().unwrap_or_else(|| doc.root());
+    tables::normalize(&root);
     let text = root.md(Some(BODY_SKIP)).to_string();
     let links = links_in(&root, base, BODY_SKIP);
     let markdown = markdown::tidy(&text, base);

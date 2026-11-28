@@ -10,6 +10,7 @@
 
 use super::{BLANK, Site, escape, text_of};
 use crate::html::name_of;
+use crate::html::tables::{cells, rows};
 use dom_query::{NodeRef, Selection};
 use regex::Regex;
 use std::collections::HashMap;
@@ -99,9 +100,6 @@ fn shape(root: &NodeRef) {
         if !nested {
             infobox(table);
         }
-    }
-    for table in sel.select("table").nodes() {
-        row_headers_as_cells(table);
     }
     // 图的说明单成一段（不然相邻两张图的说明连成一句）
     for caption in sel.select("figcaption").nodes() {
@@ -194,31 +192,6 @@ fn references(sel: &Selection, labels: &HashMap<String, String>) {
         }
         ol.replace_with_html(format!("<ul>{items}</ul>"));
     }
-}
-
-/// 表的行（`<thead>`、`<tbody>` 里的也算，套着的小表不算）。
-fn rows<'a>(table: &NodeRef<'a>) -> Vec<NodeRef<'a>> {
-    let mut out = Vec::new();
-    for child in table.element_children() {
-        match name_of(&child).as_str() {
-            "tr" => out.push(child),
-            "thead" | "tbody" | "tfoot" => out.extend(
-                child
-                    .element_children()
-                    .into_iter()
-                    .filter(|c| name_of(c) == "tr"),
-            ),
-            _ => {}
-        }
-    }
-    out
-}
-
-fn cells<'a>(row: &NodeRef<'a>) -> Vec<NodeRef<'a>> {
-    row.element_children()
-        .into_iter()
-        .filter(|c| matches!(name_of(c).as_str(), "th" | "td"))
-        .collect()
 }
 
 /// 信息框 → 框名（加粗的一段）+ 表前的图 + 两列的表。
@@ -346,15 +319,4 @@ fn inline(cell: &NodeRef) -> String {
     let html = block.replace_all(&html, " ");
     let html = space.replace_all(&html, " ");
     html.trim().trim_matches(';').trim().to_string()
-}
-
-/// 正文行里的 `<th>`（行头）改成 `<td>`：第一行是表头不动。
-fn row_headers_as_cells(table: &NodeRef) {
-    for row in rows(table).iter().skip(1) {
-        for cell in cells(row) {
-            if name_of(&cell) == "th" {
-                cell.rename("td");
-            }
-        }
-    }
 }

@@ -89,6 +89,7 @@ pub fn extract(
         bot_check: None,
         images: Vec::new(),
         next_page: None,
+        listing: false,
         pages: Vec::new(),
     };
     Ok(match kind {
@@ -111,6 +112,7 @@ pub fn extract(
                 bot_check: p.bot_check,
                 images: p.images,
                 next_page: p.next_page,
+                listing: p.listing,
                 pages: Vec::new(),
             }
         }
@@ -133,6 +135,6 @@ pub fn extract(
 mod tests {
     #[test]
     fn version_matches_manifest() {
-        assert_eq!(super::VERSION, "0.3.0");
+        assert_eq!(super::VERSION, "0.4.0");
     }
 }

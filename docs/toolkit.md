@@ -72,6 +72,7 @@ let output = toolkit.run(prepared, &ctx)?;
 - 不经工具、直接用 Rust 接口也行：`fetch`（网址 → 字节）、`extract`（字节 → `Article`）、`fetch_article`（网址 → 合好几页的 `Article`，v0.4）、`follow`（App 自己抓第一页、交一个取页的函数接着合，Peck 用 WebKit 渲染时用它）、`find`、`sniff`、`decode`、`tavily::Client`（四个接口）、`tavily::quote`（本地报价）。
 - 缓存归 App：`web_fetch` 每次都重抓（接着取 `offset` 也是，合了几页就重抓几页），Peck 一个任务内 15 分钟不重抓那套留在 Peck。
 - 用 `extract` 时自己看 `Article::bot_check`：有值就是挡程序的验证页（工具层报 `bot_check`），别当正文用。
+- `Article::listing` 为真的是列表页（搜索结果、新闻列表这类）：`follow` 不合并，`next_page` 照样交，App 要翻页自己调（v0.4）。
 
 ## 结果
 

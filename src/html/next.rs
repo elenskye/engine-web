@@ -7,10 +7,80 @@
 
 use super::name_of;
 use super::sites::text_of;
+use crate::{Block, BlockKind, Link};
 use dom_query::Document;
 use regex::Regex;
 use std::sync::OnceLock;
 use url::Url;
+
+/// 网页说自己是文章、帖子、问答（JSON-LD 的 `@type`、microdata 的 `itemtype`）：这些有下一页就合并。
+/// 以 `Article`、`Posting` 结尾的也算（`NewsArticle`、`BlogPosting`、`DiscussionForumPosting`……）。
+const ARTICLE_TYPES: &[&str] = &["Report", "QAPage", "Question", "Review", "Chapter"];
+
+/// 条目式的列表：小标题至少这么多、每节平均不到这么多字。
+const LIST_HEADINGS: usize = 5;
+const LIST_SECTION_CHARS: usize = 600;
+
+/// 看着是列表页（`Article::listing`）：链接的字占了正文（分段的字，不算空白）一半以上（Hacker News）；
+/// 或者网页没说自己是文章（不是文献页、没有 `og:type=article`、JSON-LD 和 microdata 里也没有文章一类），
+/// 正文又是一条条短条目（五个以上小标题、每节平均不到 600 字：数据门户的公告列表、博客首页）。
+pub(super) fn listing(doc: &Document, blocks: &[Block], links: &[Link], paper: bool) -> bool {
+    let count = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+    let total: usize = blocks.iter().map(|b| count(&b.text)).sum();
+    let linked: usize = links.iter().map(|l| count(&l.text)).sum();
+    if total > 0 && linked * 2 > total {
+        return true;
+    }
+    if paper || declares_article(doc) {
+        return false;
+    }
+    let headings = blocks
+        .iter()
+        .filter(|b| b.kind == BlockKind::Heading)
+        .count();
+    let body: usize = blocks
+        .iter()
+        .filter(|b| b.kind != BlockKind::Heading)
+        .map(|b| count(&b.text))
+        .sum();
+    headings >= LIST_HEADINGS && body / headings < LIST_SECTION_CHARS
+}
+
+fn declares_article(doc: &Document) -> bool {
+    static TYPE: OnceLock<Regex> = OnceLock::new();
+    let og = doc
+        .select(r#"meta[property="og:type"], meta[name="og:type"]"#)
+        .attr("content")
+        .is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("article"));
+    if og {
+        return true;
+    }
+    let article_type = |t: &str| {
+        let t = t.rsplit('/').next().unwrap_or(t);
+        t.ends_with("Article") || t.ends_with("Posting") || ARTICLE_TYPES.contains(&t)
+    };
+    let microdata = doc.select("[itemtype]").nodes().iter().any(|n| {
+        n.attr("itemtype")
+            .is_some_and(|t| t.split_whitespace().any(article_type))
+    });
+    if microdata {
+        return true;
+    }
+    // JSON-LD：`"@type": "NewsArticle"`、`"@type": ["Article", "WebPage"]`
+    let ty = TYPE.get_or_init(|| Regex::new(r#""@type"\s*:\s*(\[[^\]]*\]|"[^"]*")"#).unwrap());
+    doc.select(r#"script[type="application/ld+json"]"#)
+        .nodes()
+        .iter()
+        .any(|s| {
+            let text = s.text();
+            ty.captures_iter(&text).any(|c| {
+                c[1].split('"')
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty() && !matches!(*t, "[" | "]" | ","))
+                    .any(article_type)
+            })
+        })
+}
 
 /// 「下一页」的字（小写，去掉箭头和空白后整个比）。
 const NEXT_WORDS: &[&str] = &[
@@ -201,6 +271,40 @@ mod tests {
 
     fn next(a: &str, b: &str) -> bool {
         is_next(&Url::parse(a).unwrap(), &Url::parse(b).unwrap())
+    }
+
+    /// 六条公告的列表页（每条一个小标题、一两句话），带「下一页」。`head` 放进 `<head>`。
+    fn notices(head: &str) -> crate::Article {
+        let items: String = (1..=6)
+            .map(|i| {
+                format!(
+                    "<p>20 August 2026</p><h3>Notice {i}: new data edition</h3><p>Edition {i} of the survey data was published today with small fixes to the region variable.</p>"
+                )
+            })
+            .collect();
+        let html = format!(
+            r#"<html><head><title>Data alerts</title>{head}</head><body><main><h2>Data alerts</h2>{items}<a href="/alerts?page=3">Next</a></main></body></html>"#
+        );
+        crate::extract(
+            html.as_bytes(),
+            Some("text/html"),
+            "https://data.example.org/alerts?page=2",
+            &crate::ExtractOptions::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn itemized_pages_without_article_markup_are_listings() {
+        let list = notices("");
+        assert!(list.next_page.is_some());
+        assert!(list.listing);
+        let article = notices(r#"<meta property="og:type" content="article">"#);
+        assert!(!article.listing);
+        let forum = notices(
+            r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":["DiscussionForumPosting"]}</script>"#,
+        );
+        assert!(!forum.listing);
     }
 
     #[test]
