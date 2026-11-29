@@ -11,6 +11,7 @@ mod clean;
 mod full;
 mod images;
 mod markdown;
+mod math;
 mod meta;
 mod next;
 mod paper;
@@ -128,11 +129,12 @@ pub(crate) fn extract(html: &str, base: Option<&Url>, opts: &ExtractOptions) -> 
     };
     parts.rule = site.map(|s| s.key);
     if let Some(p) = &paper {
-        // 文献页的标题照 citation_title（Frontiers 的 <title> 只写站名）；作者、日期通用的读不到才补
+        // 文献页的标题照 citation_title（Frontiers 的 <title> 只写站名）；日期通用的读不到才补
         if p.title.is_some() {
             parts.title.clone_from(&p.title);
         }
-        if parts.byline.is_none() && !p.authors.is_empty() {
+        // 作者那一行用文献里的作者（v0.5：网页 meta 的 author 常只写一位，Nature 写的是通讯作者）
+        if !p.authors.is_empty() {
             let names: Vec<&str> = p.authors.iter().map(|a| a.name.as_str()).collect();
             parts.byline = Some(names.join("; "));
         }
@@ -191,9 +193,17 @@ fn readability_config() -> dom_smoothie::Config {
 }
 
 fn article(html: &str, base: Option<&Url>, min_chars: usize, site: Option<&sites::Site>) -> Parts {
-    let cleaned = clean::prepare(html);
+    // 写了 TeX 的公式先换成占位的字，转完 Markdown 再换回（v0.5 Phase 6，`math`）
+    let held = math::hold(html);
+    let (source, formulas) = match &held {
+        Some((h, f)) => (h.as_str(), Some(f)),
+        None => (html, None),
+    };
+    let cleaned = clean::prepare(source);
     let cleaned = match site.and_then(|s| sites::narrow(s, html, &cleaned)) {
-        Some(sites::Narrowed::Root(fragment)) => return from_root(html, &cleaned, &fragment, base),
+        Some(sites::Narrowed::Root(fragment)) => {
+            return from_root(html, &cleaned, &fragment, base, formulas);
+        }
         Some(sites::Narrowed::Page(page)) => page,
         None => cleaned,
     };
@@ -231,7 +241,7 @@ fn article(html: &str, base: Option<&Url>, min_chars: usize, site: Option<&sites
             source = body.nodes().first().map(|n| n.html().to_string());
         }
     }
-    let markdown = markdown::tidy(&text, base);
+    let markdown = with_formulas(markdown::tidy(&text, base), formulas);
     let meta = match parsed {
         Some(a) => meta::Meta {
             title: a.title,
@@ -258,6 +268,14 @@ fn article(html: &str, base: Option<&Url>, min_chars: usize, site: Option<&sites
     parts
 }
 
+/// 占位的字换回公式的 TeX（`math::restore`）。
+fn with_formulas(markdown: String, formulas: Option<&math::Formulas>) -> String {
+    match formulas {
+        Some(f) => math::restore(&markdown, f),
+        None => markdown,
+    }
+}
+
 /// 整理表格（`tables`）；一张都没改就原样交回。
 fn with_tables(html: String) -> String {
     let doc = Document::from(html.as_str());
@@ -269,14 +287,20 @@ fn with_tables(html: String) -> String {
 }
 
 /// 站点规则选出了正文的根：直接转 Markdown（不再过 Readability），元数据照通用做法读。
-fn from_root(html: &str, cleaned: &str, fragment: &str, base: Option<&Url>) -> Parts {
+fn from_root(
+    html: &str,
+    cleaned: &str,
+    fragment: &str,
+    base: Option<&Url>,
+    formulas: Option<&math::Formulas>,
+) -> Parts {
     let doc = Document::from(fragment);
     let body = doc.select("body");
     let root = body.nodes().first().cloned().unwrap_or_else(|| doc.root());
     tables::normalize(&root);
     let text = root.md(Some(BODY_SKIP)).to_string();
     let links = links_in(&root, base, BODY_SKIP);
-    let markdown = markdown::tidy(&text, base);
+    let markdown = with_formulas(markdown::tidy(&text, base), formulas);
     let meta = meta::Meta::read(html, base.map(Url::as_str));
     let title = meta::title_of(&meta.title, meta.site.as_deref(), &Document::from(cleaned));
     let blocks = blocks::number(blocks::from_markdown(&markdown), title.as_deref());

@@ -1,13 +1,13 @@
 # 网页能力对比：别家 Harness、三家 App、engine-web
 
-2026-11-28，engine-web v0.4.0 发版时写。别家的做法是网上查的（来源在文末），三家 App 是读它们的代码和计划文档（只读）。以后排版本时先看这一份，过时了就重写，不追加。
+2026-11-28，engine-web v0.4.0 发版时写；v0.5.0 发版（2026-11-29）时改了 engine-web 那一列和结论。别家的做法是网上查的（来源在文末），三家 App 是读它们的代码和计划文档（只读）。以后排版本时先看这一份，过时了就重写，不追加。
 
 ## 先说结论
 
 - **engine-web 在「准、能核对」上已经比别家走得远**：段落位置（「第 2 页〈方法〉第 3 段」）、多页合并、站点规则、认出验证页、图的清单、带位置的页内查找，查到的几家 Harness 一家都没有。
 - **别家强在两样 engine-web 没有的**：一是**按问题挑内容**（Claude Code 让小模型读完网页回答问题，Tavily 按问题挑段落），省 token；二是**真浏览器**（Claude in Chrome、Cursor、Copilot、Playwright），能跑 JavaScript、能登录。
 - **三家 App 现在都还是自己写的一套**，计划文档里都还没写什么时候换成 engine-web。Pith 的 1.3.0「一个网址进知识库」正好要 engine-web 现在交得出的东西（干净正文、小标题、位置、文献信息）。
-- **还缺的**，按要紧排：缓存（`offset` 接着读不再重抓）、按问题挑段落、段落的稳定编号、网址规则（允许 / 禁止哪些站）、多换几家搜索、JS 渲染接口。
+- **v0.5.0 补上了**第四节建议的 1–4、6、7：缓存、按问题挑段落、段落的稳定编号、网址规则（出现过的、名单、robots.txt）、一次几个网址、离屏 WebKit 渲染（从 Peck 搬进引擎）、App 的后备、arXiv 网页版的公式。还没有的：别家搜索（站主定留在 App）、能点能登录的浏览器（不做）。
 
 ## 一、别家 Harness 怎么让模型上网
 
@@ -69,13 +69,13 @@ Pith 是要得最全的：搜索（几家）、抓取、干净正文带小标题
 | Tavily 搜索、取页、爬站、地图 + 报价记账 | ✓ | — | 三家 |
 | 别家搜索（DeepSeek、Brave、Exa） | ✗ | OpenCode 能换家 | Peck、Pomelo 在用 DeepSeek |
 | 模型自带的搜索（Claude、OpenAI、Gemini） | — | — | 三家都用；留在模型那一层 |
-| 缓存 | ✗（`offset` 接着读会重抓） | Claude Code 15 分钟 | Peck 有自己的；Pith 没有 |
-| 按问题挑段落 | ◐（`web_find` 只认字面） | Claude Code、Tavily、Anthropic | Pith 的 /调查、省 token |
-| 段落的稳定编号（重抓后不变） | ✗ | 没有 | Pith 的 `[W12]` |
-| 网址规则（允许 / 禁止、robots.txt） | ◐（只有内网、同站） | Claude Code、Anthropic、官方 fetch | 三家 App 的设置、模型发起的取页 |
-| 一次取几个网址 | ✗ | Gemini | Pith 的 /调查 |
-| 取不到时的后备 | ◐（只有 Tavily） | — | Pith 用 Claude 的 `web_fetch` |
-| JS 渲染 | ✗（`needs_js` 提示；`follow` 能接 App 渲染的页） | 真浏览器 | Peck 有 WebKit；Pith、Pomelo 没有 |
+| 缓存 | ✓（v0.5，App 持有的 `PageCache`） | Claude Code 15 分钟 | Peck 有自己的；Pith 没有 |
+| 按问题挑段落 | ✓（v0.5 `focus`，本机 BM25，不认同义词） | Claude Code、Tavily、Anthropic | Pith 的 /调查、省 token |
+| 段落的稳定编号（重抓后不变） | ✓（v0.5，和 engine-txt 同一套） | 没有 | Pith 的 `[W12]` |
+| 网址规则（允许 / 禁止、robots.txt） | ✓（v0.5，另有「只取出现过的网址」） | Claude Code、Anthropic、官方 fetch | 三家 App 的设置、模型发起的取页 |
+| 一次取几个网址 | ✓（v0.5 `urls`，最多 10 个） | Gemini | Pith 的 /调查 |
+| 取不到时的后备 | ✓（v0.5：本机 → 渲染 → Tavily → App 的 `Fallback`） | — | Pith 用 Claude 的 `web_fetch` |
+| JS 渲染 | ✓（v0.5，Mac 上离屏 WebKit；不点、不滚动） | 真浏览器 | Peck 有自己的 WebKit（接 v0.8 时换成引擎的）；Pith、Pomelo 接了就有 |
 | 登录、Cookie | ◐（App 能交请求头） | 真浏览器 | 计划里都没有 |
 | 知网等中文库 | ✗（拿不到真实页） | — | 计划里没有 |
 
@@ -93,7 +93,7 @@ Pith 是要得最全的：搜索（几家）、抓取、干净正文带小标题
 6. **后备和渲染的接口**：`via` 的后备、JS 渲染都做成 App 交进来的函数（Pith 交 Claude 的 `web_fetch`，Peck 交 WebKit），工具清单不变。把 Peck 的 WebKit 搬进引擎会改「渲染归 App」的分工，要站主定。
 7. **小的**：arXiv 网页版论文的公式写了两遍（MathML 的字加 TeX）；一次取几个网址。
 
-**接入 App**：ROADMAP 现在排的是 v0.5 Peck、v0.6 Pomelo、v0.7 Pith。
+**接入 App**：站主 2026-11-29 改成 v0.6 Pith、v0.7 Pomelo、v0.8 Peck。
 
 - Pith 的 1.3.0「一个网址进知识库」正好用得上 engine-web 现在的正文、小标题、位置、文献信息、图。接 Pith 可以和它的 1.3.0 并成一版。Pith 1.2.0 在接 engine-pdf，照「一个 App 一次只接一个引擎」，engine-web 排在它后面。
 - Pomelo 的「添加网页」现在没有内网检查、不认编码，换成 engine-web 收益最直接。

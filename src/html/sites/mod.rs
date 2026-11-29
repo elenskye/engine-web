@@ -10,6 +10,7 @@
 mod aea;
 mod arxiv;
 mod github;
+mod latexml;
 mod nature;
 mod plos;
 mod weixin;
@@ -61,6 +62,7 @@ pub(crate) struct SiteMeta {
 
 const SITES: &[&Site] = &[
     &arxiv::SITE,
+    &latexml::SITE,
     &plos::SITE,
     &aea::SITE,
     &nature::SITE,

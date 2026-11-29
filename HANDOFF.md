@@ -1,109 +1,90 @@
 # HANDOFF
 
-更新：2026-11-29 · **v0.5.0 Phase 3、4 做完**（没打 tag；v0.4.0 已发）· 本机 Claude Code
-
-> 准则（2026-11-29）：不再用云端开发，GUIDE 去掉了云端 Claude 那一方（总仓库 `docs/decisions/0014`）。花钱的规矩、清理、引擎带的大文件照旧（`CLAUDE.md`「三」「五」）。
+更新：2026-11-29 · **v0.5.0 已发**（tag `v0.5.0`，没推）· 本机 Claude Code（在 Pith 的会话里做的，站主要求）
 
 ## 现在在哪
 
-v0.5.0（缓存、挑段落、网址的规矩、渲染）的 Phase 1–4 做完。计划在 `ROADMAP.md`「v0.5.0」，下一步 Phase 5（WebKit 渲染、App 交的后备），站主说进入下一期再做。
+v0.5.0（缓存、挑段落、网址的规矩、渲染）六期都做完、打了 tag。接口变化和 App 怎么升级在 `CHANGELOG.md`「v0.5.0」，做法在 `docs/decisions/0009`–`0011`，进度和已知局限在 `ROADMAP.md`。下一步是接 Pith（v0.6.0，并进 Pith 1.3.0），站主开 Pith 1.3.0 时在 Pith 的仓库里做。
 
 ## 这一轮
 
-**Phase 3 挑段落、一次几个网址**（commit `7a66b92`，细节在 `docs/decisions/0010`）
+**Phase 5 WebKit 渲染、后备**（commit `af41ae2`，做法补进 `decisions/0009` 末尾「Phase 5 实施时定的」）
 
-- **`focus`**：`src/focus.rs`，公开 `engine_web::focus`、`Focus`、`Picked`。
-  - 打分：BM25，中文两字一组，英文去复数和 -ing、-ed，问法的词（多少、什么、what）不算。
-  - 小标题的分数算给下面的段；参考文献、注释这类小标题下面的段打五折。
-  - 挑段：最多 8 段，不到最高分 30% 的不挑。每段带位置、前后各一段；表格的一行带上表头。
-  - `max_chars` 放不下就先扔分数低的。一段都对不上就照实说，照常交开头。
-- **`urls`**：最多 10 个，一页一节，`max_chars` 先平分、短页省下的匀给别的页。
-  - 取不到的写在那一节，全都没取到才报错。
-  - Tavily 一次取完；`auto` 只把本机没成的交 Tavily。
-  - `data.results` 每个网址一项（成功的就是那一页的 `data`）。
-- 渲染那段（`render_as` + `Shape`）`web_extract`、`web_fetch`、`urls` 的每节共用。
+- `src/render/`：
+  - `Renderer`（App 放进 `FetchOptions::renderer`）、`RenderMode`（`Off`、`Auto` 默认、`Always`）、`render()`（规矩和缓存照 `fetch`，渲染过的另存一格）、`webkit()`。
+  - `WebKit`（feature `render`）：`sandbox-exec` 里的 `osascript -l JavaScript` 跑 `web_render.js`（从 Peck 搬，改成一个 JSON 参数）。一次一个，取消、超时就杀子进程。
+  - `socks.rs`：同步的 SOCKS5 代理，线程只活这一次渲染。照抓取的规矩查地址、钉 IP，禁止名单按主机名拦。
+  - 内容规则：页面本身只能在同一个网站；网址里写明的内网拦下；禁止名单每种资源都拦。关 WebRTC。
+- 顺序：先照常抓原件，再看要不要渲染。
+  - `Auto`：太薄先换 Markdown 版，还薄才渲染；渲染后字没多就留原来的。
+  - `render: true`：直接渲染。
+  - 验证页不渲染。渲染没成：有字交原页并写一行，没字报 `render_failed`。
+- `Fallback` / `Fallen`，放在 `tools::Web::fallback`：`via: auto` 是本机（含渲染）→ Tavily → App 的后备，`urls` 也一样。后备花的钱由 App 管，`web_fetch` 的报价只算 Tavily。
+- `FetchedArticle::rendering`（`Rendering`）；`Error` 加 `RenderFailed`、`Unsupported`、`FallbackFailed`。
+- 模拟服务 `Fake` 也是渲染器。`Web::default()` 带 WebKit，`Web::new()` 不带。
+- `tests/fixtures/pending-examples.json` 的两条写成了 `tests/render.rs` 的测试，文件删了；`web_fetch` 清单加了 `render_failed` 的例子。
 
-**Phase 4 网址的规矩**（细节在 `docs/decisions/0011`，每节末尾「Phase 4」那条）
+**Phase 6 小修、核对、收尾**（这一轮最后一笔 commit，tag `v0.5.0`）
 
-- **出现过的网址**：`src/seen.rs` 的 `SeenUrls`，放在 `tools::Web::seen`。
-  - 工具调用完自动收结果里的网址：链接、图、下一页、搜索结果、跳转去的新网址、DOI 的 doi.org 网址。
-  - **模型自己在参数里写的、调用前没出现过的不收**：防把资料拼进网址，再借结果「出现」一次。
-  - 没出现过的报 `url_not_seen`。
-- **`Origin`**（`User` 默认、`Model`）：工具包里都是 `Model`。
-- **名单**：`UrlRules { allow, deny }`，放在 `FetchOptions::rules`；禁止优先，缓存前、每一跳都查，交给 Tavily 的也查。报 `url_blocked`。
-- **robots.txt**：`src/robots.rs`，手写 RFC 9309。
-  - 只管模型发起的，每一跳都查。
-  - 4xx 当全都允许；5xx、429、连不上当全都不允许。
-  - 存在 `PageCache` 里 24 小时；App 没给缓存就这一次调用里存。
-  - 交给 Tavily 的网址：明写不让的不交；暂时取不到的照交，本机连不上的网站正要靠 Tavily。
-- **同一网站**：`same_site` 按可注册域名比（`psl` 2.1.267）。跳转里网站设的 cookie（`src/cookies.rs`）只带给同一可注册域名的下一跳，抓完就丢。
-- **Markdown**：比了 41 个网站后问了站主，定「先要网页，太薄再要 Markdown」。
-  - 网页要开 JavaScript 或没读到正文时，取网页写的 `rel=alternate` Markdown 版，没有就用 `Accept: text/markdown` 再要一次。
-  - Markdown 里没有的元数据照网页补；Markdown 版在缓存里另存一格。
-  - `Article` 加了 `markdown_link`、`markdown_source`；`FetchOptions` 加了 `markdown`、`markdown_rescue`（默认开）。
-  - YAML 头里读日期、作者。
-- 新的错：`Error::NotSeen`、`Blocked`、`RobotsDisallowed`、`RobotsUnreachable`。
+- 公式：`src/html/math.rs`，MathML 里写了 TeX 的只留 TeX（`$…$`、`$$…$$`），LaTeXML 的公式表成一段「`$$公式$$` (1)」。原来 arXiv 网页版写成 `dkd_{k}`。
+- 作者：有文献信息时 `byline` 用文献里的作者。Nature 原来是「Hassabis, Demis」，BIS 原来是「By」。
+- arXiv 网页版加规则 `latexml`（`src/html/sites/latexml.rs`）：作者读 `.ltx_personname`，站名 `arXiv`。
+- 版本 0.5.0；`check.sh` 加了 `fake,render` 配置。
+- 文档：`CHANGELOG`、`README`、`ROADMAP`（精简：发过的版本一行一个，已知局限去掉修好的、加了渲染的）、`docs/design.md`、`docs/toolkit.md`、`docs/web-capabilities.md`（engine-web 那一列和结论）。
 
-**公共接口的变化**（Phase 6 写进 `CHANGELOG.md`；现在还没有 App 用 engine-web）
+**上一轮 HANDOFF 留下的**
 
-- 新的类型：`Origin`、`UrlRules`、`SeenUrls`、`focus`、`Focus`、`Picked`。
-- `FetchOptions` 加 `origin`、`rules`、`markdown`、`markdown_rescue`；`Article` 加 `markdown_link`、`markdown_source`；`Error` 加四种；`tools::Web` 加 `seen`。
-- 行为：`same_site` 放宽到同一可注册域名；`fetch_article` 和工具在网页太薄时多要一次 Markdown 版。
+- 「`render` 在清单里但不起作用」：做了。
+- 「太薄时多要一次 Markdown」「缓存不按 Cookie 分开」「不认 `Crawl-delay`」：都是定过的做法，移进 `ROADMAP.md`「已知局限」。
 
-改的文件：`src/{focus,seen,robots,cookies}.rs`（新）、`src/{fetch,cache,error,pages,blocks,article,lib}.rs`、`src/html/{mod,meta}.rs`、`src/tools/{mod,fetch,extract,search}.rs`、`tests/{focus_urls,url_rules}.rs`（新）、`tests/real.rs`、`tests/fixtures/pending-examples.json`（只剩 Phase 5）、`tools/web_{fetch,extract}.json`、`Cargo.toml`、`Cargo.lock`、`CLAUDE.md`、`ROADMAP.md`、`THIRD_PARTY.md`、`docs/{design,toolkit}.md`、`docs/decisions/0010`、`0011`。
+改的文件：
+- 新：`src/render/{mod,webkit,socks}.rs`、`src/render/web_render.js`、`src/fallback.rs`、`src/html/math.rs`、`src/html/sites/latexml.rs`、`tests/render.rs`
+- 改：`src/{lib,fetch,pages,cache,error,fake}.rs`、`src/tools/{mod,fetch,extract}.rs`、`src/html/{mod.rs,sites/mod.rs}`、`tests/{real,tools_net}.rs`、`tools/web_{fetch,find}.json`、`Cargo.toml`、`Cargo.lock`、`scripts/check.sh`
+- 文档：上面列的几份，`docs/decisions/0009`
+- 删：`tests/fixtures/pending-examples.json`
 
 ## 测试
 
-- `./scripts/check.sh`：**通过**（fmt、两种配置的 test 和 clippy）。
-- 新的测试：`tests/focus_urls.rs` 8 个，`tests/url_rules.rs` 11 个，单元测试（focus、robots、cookies、seen、名单、可注册域名、YAML 头、缓存的 Markdown 格和 robots.txt）。
-- **不开新功能时结果不变**：用 Phase 2 的版本（临时 worktree 单独编译）对比 252 份文件（`local/pages/` 的真实页和 `tests/fixtures/html/`），两种模式、默认和 800 字的 `max_chars`。
-  - Phase 3：文字和 `data` 逐字节一样。
-  - Phase 4：504 次里 498 次一样，6 次只多了 `data.markdown_link`（Pew、Rust 论坛的网页写了 Markdown 版），文字一样。
-- **`focus` 在真实页上问了 20 句**：19 句答案在挑中的段里，1 句在带出来的前后段里。维基百科问「start」，原文写「established」，记进 `ROADMAP.md`「已知局限」。
-- **现网**（不花钱）：
-  - Nature 文章页跳 idp 设 cookie 再跳回，读到全文和 34 位作者。
-  - DOI 放开 `follow_other_sites` 跳到文章页（`cargo test --release --test real real_nature -- --ignored`，通过）。
-  - Stripe、Mintlify 换成 Markdown 全文；Cloudflare 博客照旧读网页，留着日期和站名。
-  - Google 的 `/search` 报 `robots_disallowed`。
+- `./scripts/check.sh`：**通过**。三种配置（不加 feature、`fake`、`fake,render`），fmt、test、clippy `-D warnings`；合计 489 个通过、13 个 `#[ignore]`。
+- 新的测试：
+  - `tests/render.rs` 12 个（模拟的渲染器和后备）：自动渲染、`render: true`、验证页不渲染、渲染没成、没有渲染器、缓存和 `fresh`、跳到别的网站、禁止名单、Markdown 版优先、`fetch_article`、后备的三种走法。
+  - `src/render/` 的单元测试：内容规则的式样、代理拒内网和禁止名单、沙盒挡 Apple Events。
+  - 真开 WebKit 的 5 个（本机起夹具，不联网）：JS 加的字读得到、另一个本机服务连不到、没有 WebRTC、不跳别的网站、禁止名单拦子资源、取消杀子进程。
+  - `math`、`latexml` 的单元测试。
+- **逐页比**：Phase 4（`ce17b05`，临时 worktree 单独编译）对现在，279 份文件、1116 次调用。文件是 `local/pages/` 三批真实页、Markdown 那批和 `tests/fixtures/html/`，两种模式、默认和 800 字。
+  - 42 次不一样，全是这一轮有意改的：arXiv 网页版（公式、作者、规则），以及 7 份文献页的 `byline`（逐个看过，都对了）。
+  - 别的逐字节一样。
+- **现网**（不花钱，`cargo test --release --features render --test real real_render -- --ignored` 和 `--lib live_webkit -- --ignored`，都过）：
+  - crates.io、ESS 数据门户只有脚本外壳，渲染后有正文（约 4 s）。
+  - TodoMVC 加 `render: true` 读到侧栏；YC 公司目录只读到筛选栏（列表滚动才加载，记进已知局限）。
+  - PubMed 验证页照报 `bot_check`；x.com 被 robots.txt 挡；`localtest.me`（解析到 127.0.0.1）连不到本机服务。
 - 没跑：真跑 Tavily（这一版不花钱）。
 
 ## 未完成与已知问题
 
-- `render` 已在清单里，Phase 5 之前不起作用（模型给了照样不渲染）。
-- 网页太薄时多要的 Markdown，只在网站真给了 Markdown 时才换；不给的页多花一次请求（每次调用；有缓存时 Markdown 那一格也存）。
-- 缓存不按 Cookie、User-Agent 分开存（`decisions/0010`）：App 换了请求头要另建一份或 `clear()`。
-- robots.txt 不认 `Crawl-delay`（RFC 9309 没有它）；App 的 `HostPacer` 管间隔。
-- 修不了的在 `ROADMAP.md`「已知局限」；Nature 那条标了 Phase 4 修好。
+- 修不了的在 `ROADMAP.md`「已知局限」。新加的几条：
+  - 渲染只在 Mac 上；
+  - 滚动才加载的列表只有第一屏；
+  - App 给了代理时不渲染；
+  - 太薄、又没有 Markdown 版的页多一次请求；
+  - 缓存不按请求头分开；
+  - 不认 `Crawl-delay`。
+- 渲染约 2–5 s 一页，多页文章每页太薄都会渲染（最多 `max_pages` 页）。
 
 ## 等站主
 
-1. **push**（都只推 `main`）：
-   - engine-web 两笔：Phase 3 的 `7a66b92`，加上这一轮最后一笔。
-   - engine-excel、engine-image、engine-pdf、engine-ppt、engine-word 还各有一笔上一轮的「update dev rules」没推。engine-pdf 上还有别的会话的 v0.9.0，推前看一眼它的 HANDOFF。
+1. **push**（被用的先推；engine-web 现在还没有 App 钉它，先后不要紧）：
 
    ```bash
-   cd ~/Documents/GitHub/personal-engine-studio && for e in engine-web engine-excel engine-image engine-ppt engine-word engine-pdf; do git -C $e push origin main; done
+   cd ~/Documents/GitHub/personal-engine-studio/engine-web && git push origin main && git push origin v0.5.0
    ```
 
-2. 想看效果的话，在本仓库目录跑下面两条：
-   - 第一条看「按 focus 挑了」那几段，「〈票价〉第 12 段（相关）」应当在里面。
-   - 第二条看结果开头那行「正文是网站给的 Markdown 版」。
-
-   没问题就说「进入下一期」开 Phase 5。
-
-   ```bash
-   cargo run -q --bin engine-web -- call web_extract '{"file":"tests/fixtures/html/zh-news.html","focus":"坐地铁起步多少钱"}'
-   ```
-
-   ```bash
-   cargo run -q --bin engine-web -- call web_fetch '{"url":"https://docs.stripe.com/payments","max_chars":1500}'
-   ```
+2. 想看效果：`ROADMAP.md`「用户验收清单」v0.5.0 那条（渲染、挑段落、Markdown 版、公式，都不花钱）。
+3. 开 Pith 1.3.0 时说一声，接 v0.6.0。
 
 ## 真实页
 
-`local/pages/markdown/`：Phase 4 比 Markdown 用的 15 个站，两种 `Accept` 各存一份（`.md` 是要 Markdown 时回的，`.html` 是要网页时回的，旁边的 `.meta.json` 写了 Content-Type）。
-
-快照只在本机、不进 Git。重抓（已有的编号跳过）：
+快照只在本机、不进 Git：`local/pages/`（旧网址，`refetch/` 是重抓的）、`local/pages/sites/`（v0.4 的站点规则）、`local/pages/markdown/`（Phase 4 比 Markdown 用的 15 个站）。重抓（已有的编号跳过）：
 
 ```bash
 mkdir -p local/pages/sites && cp docs/real-pages-sites.txt local/pages/sites/urls.txt && ./scripts/snapshot.sh local/pages/sites/urls.txt
@@ -113,15 +94,9 @@ mkdir -p local/pages/sites && cp docs/real-pages-sites.txt local/pages/sites/url
 cargo run --release --example pages -- local/pages/sites --out local/out/sites
 ```
 
-旧网址（`docs/real-pages.txt`）的重抓放在 `local/pages/refetch/`，同样的做法：
-
-```bash
-mkdir -p local/pages/refetch && cp docs/real-pages.txt local/pages/refetch/urls.txt && ./scripts/snapshot.sh local/pages/refetch/urls.txt
-```
-
 ## 真跑
 
-密钥只在验收里用：从站主的密钥文件夹复制到会话临时目录里 600 权限的文件，用环境变量交给 `#[ignore]` 的测试。不打印、不写进文档、夹具、日志和错误信息。照 `CLAUDE.md`「五」「花钱的规矩」（v0.4.0 计划不花）。
+密钥只在验收里用：从站主的密钥文件夹复制到会话临时目录里 600 权限的文件，用环境变量交给 `#[ignore]` 的测试；不打印、不写进文档、夹具、日志和错误信息。照 `CLAUDE.md`「五」「花钱的规矩」。
 
 ```bash
 install -m 600 ~/Documents/Dataset/Pomelo/key/tavily <会话临时目录>/tavily.key
@@ -131,14 +106,15 @@ install -m 600 ~/Documents/Dataset/Pomelo/key/tavily <会话临时目录>/tavily
 ENGINE_WEB_TAVILY_KEY_FILE=<会话临时目录>/tavily.key cargo test --release --test real -- --ignored --nocapture
 ```
 
+渲染的现网测试不花钱，不要密钥：
+
+```bash
+cargo test --release --features render --test real real_render -- --ignored --nocapture
+```
+
 ## 下一轮
 
-站主说进入下一期后做 **Phase 5**：WebKit 渲染和 App 交的后备（`decisions/0009`）。
-
-- 从 Peck 搬 `web_render.js`、`tools/socks.rs`：
-  - 离屏 WKWebView，用 `osascript -l JavaScript` 子进程跑，不留数据的存储；
-  - 连接都走引擎的 SOCKS5 代理，照内网、名单查；
-  - 内容规则拦本机和内网，关 WebRTC，取消就杀子进程。
-- 顺序：`needs_js` 先试 Phase 4 的 Markdown 版，还薄才渲染；`render: true` 直接渲染；`via: auto` 是本机 → 渲染 → Tavily → App 的后备。
-- 先把 `pending-examples.json` 剩下的两条挪进清单，写成单独的测试。
-- 渲染出的 HTML 在 `PageCache` 里另存一格（和 Markdown 版一样的做法）。
+v0.6.0 接 Pith，在 Pith 的仓库里做（Pith 1.3.0，和 engine-txt v0.4.0 同一版），计划见 `ROADMAP.md`「接三家 App」：
+- Pith 钉 `v0.5.0`、开 feature `render`；
+- Claude 的 `web_fetch` 写成 `Fallback`；
+- 一个对话一份 `SeenUrls`，App 一份 `PageCache`。

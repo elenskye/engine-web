@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "engine-web"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chardetng",
  "dom_query",

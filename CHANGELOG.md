@@ -2,6 +2,51 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
+## v0.5.0（2026-11-29）
+
+**缓存、挑段落、网址的规矩、渲染**。全部在本机做（站主定），不花钱（缓存、robots.txt、渲染都在本机，Tavily 只用模拟服务测）。做法见 `docs/decisions/0009`（渲染、后备）、`0010`（缓存、段落编号、挑段落、几个网址）、`0011`（网址的规矩），范围和已知局限见 `ROADMAP.md`，接线见 `docs/toolkit.md`。
+
+### 公共接口
+
+- **缓存**：`PageCache`（App 持有：`new()` 15 分钟、200 页、64 MB，`with_limits`、`len`、`clear`、`forget`）；`FetchOptions` 加 `cache`、`fresh`；`Fetched` 加 `cached_at`。Markdown 版、渲染过的、robots.txt 各存一格。
+- **段落编号**：钉 engine-core `v0.5.0`，`Block` 加 `key`（`stable_id`，和 engine-txt 同一套）。
+- **挑段落**：`focus(&Article, query, top) -> Focus`（`Focus { picked: Vec<Picked>, total }`），本机 BM25。
+- **网址的规矩**：`Origin`（`User` 默认、`Model`）、`UrlRules { allow, deny }`、`SeenUrls`；`FetchOptions` 加 `origin`、`rules`、`markdown`、`markdown_rescue`（默认开）；`tools::Web` 加 `seen`。模型发起的守 robots.txt（RFC 9309，存 24 小时）。
+- **渲染**（feature `render`，只在 Mac 上真能用）：`Renderer`、`RenderJob`、`RenderedPage`、`RenderMode`（`Off`、`Auto` 默认、`Always`）、`render()`、`webkit()`、`WebKit`、`RENDER_TIMEOUT`；`FetchOptions` 加 `render`、`renderer`（默认 `None`：不交就不渲染）；`FetchedArticle` 加 `rendering`（`Rendering`）。`tools::Web::default()` 带 WebKit（开了 feature 时），`Web::new(transport)` 不带。
+- **后备**：`Fallback`、`Fallen`；`tools::Web` 加 `fallback`。
+- `Article` 加 `markdown_link`、`markdown_source`。
+- `Error` 加 `NotSeen`、`Blocked`、`RobotsDisallowed`、`RobotsUnreachable`、`RenderFailed`、`Unsupported`、`FallbackFailed`。按种类穷举匹配的要补。
+- 模拟服务 `Fake` 也是渲染器：`rendered`、`rendered_at`、`render_fails`、`renders`。
+- 依赖加 `psl`（公共后缀表）。robots.txt、BM25、SOCKS5 代理自己写。
+
+### 行为的变化（不开新功能也有）
+
+v0.4 的真实页（三批 + Markdown 那一批）和合成样本 279 份、1116 次调用逐页比过（`HANDOFF.md`「测试」），变的只有下面这几样：
+
+- **同一网站**按可注册域名算（`idp.nature.com` → `www.nature.com` 照跟，原来只认「只差 `www.`」）；跳转里网站设的 cookie 带给同一可注册域名的下一跳，抓完就丢。
+- **网页太薄时再要一次 Markdown 版**（要开 JavaScript、没读到正文；`rel=alternate` 或 `Accept: text/markdown`），拿到更多字才换，`markdown_source` 写明。
+- **公式**（`article` 模式）：MathML 里写了 TeX 的只留 TeX（行内 `$…$`、单独一行 `$$…$$`），原来字和 TeX 连着写两遍；LaTeXML 的公式表换成一段「`$$公式$$` (1)」。
+- **作者**：有文献信息时 `byline` 用文献里的作者（Nature 原来是 meta 里的通讯作者，BIS 原来是「By」）。
+- arXiv 网页版（`arxiv.org/html/…`、ar5iv）有了规则 `latexml`：作者读 `.ltx_personname`，站名 `arXiv`。
+
+### 工具清单
+
+| 工具 | 变化 |
+| --- | --- |
+| `web_fetch` | 加 `urls`（最多 10 个，和 `url` 二选一）、`focus`、`fresh`、`render`；`via: auto` 是本机（含渲染）→ Tavily → App 的后备；出错加 `url_not_seen`、`url_blocked`、`robots_disallowed`、`render_failed`；`data` 加 `cached_at`、`keys`、`focus`、`results`、`urls`、`ok`、`rendered`、`render_error`、`fallback`（`via` 多了 `app`）、`markdown_link`、`markdown_source` |
+| `web_extract` | 加 `focus`；`data` 加 `keys`、`focus`、`markdown_link` |
+| `web_find` | 加 `fresh`；`hits[].key`；只给网址时也渲染；出错加 `url_not_seen`、`url_blocked`、`robots_disallowed`、`render_failed` |
+| `web_crawl`、`web_map` | 交给 Tavily 的网址也照名单、出现过的网址、robots.txt 查；出错加 `url_not_seen`、`url_blocked`、`robots_disallowed` |
+
+### App 升级要改什么
+
+- `Error` 穷举匹配补上面七种。
+- 要缓存：建一份 `Arc<PageCache>` 放进 `FetchOptions::cache`（对话、任务共用；换了 Cookie 就另建或 `clear`）。
+- 一个对话一份 `Arc<SeenUrls>` 放进 `Web::seen`，用户贴的网址 `add` 进去；不放就不查。允许 / 禁止名单放 `FetchOptions::rules`。
+- 要渲染：`Cargo.toml` 加 `features = ["render"]`，`FetchOptions::renderer = engine_web::webkit()`；关掉设 `render: RenderMode::Off`。App 给了 `proxy` 时不渲染（报 `render_failed`）。
+- 要后备：实现 `Fallback`（名字、取一个网址），放进 `Web::fallback`；它花的钱、要不要问由 App 自己管，不在 `web_fetch` 的报价里。
+- 用字面量建 `FetchOptions`、`Web`、`FetchedArticle` 的补新字段（或 `..Default::default()`、`..Web::new(…)`）。
+
 ## v0.4.0（2026-11-28）
 
 **站点规则、文中的图、多页合并、认出验证页**。全部在本机做（站主定），不花钱（只用本机抓取，没真跑 Tavily）。做法见 `docs/decisions/0008`，范围和已知局限见 `ROADMAP.md`「v0.4.0」，接线见 `docs/toolkit.md`。
