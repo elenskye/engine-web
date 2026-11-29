@@ -2,7 +2,7 @@
 
 Peck、Pith、Pomelo 共用的网页引擎（Rust 库）：搜索、抓取、取正文一起管。App 交进网址、字节或搜索词，拿回标题、Markdown 正文、链接和元数据，或者搜索结果和花费；怎么联网、要不要登录、结果存哪归各 App。
 
-> 现在是 **v0.4.0**（tag，2026-11-28）：取正文、抓取、Tavily 搜索，站点规则、文中的图、多页合并、认出验证页，六个工具 + 命令行。接口和 App 怎么接见 `CHANGELOG.md`，进度和已知局限见 `ROADMAP.md`，设计见 `docs/design.md`，和别家 Harness、三家 App 的对比见 `docs/web-capabilities.md`。
+> 现在是 **v0.4.0**（tag，2026-11-28）：取正文、抓取、Tavily 搜索，站点规则、文中的图、多页合并、认出验证页，六个工具 + 命令行。v0.5.0 在做（Phase 1、2 做完：缓存、段落的稳定编号；`ROADMAP.md`「v0.5.0」）。接口和 App 怎么接见 `CHANGELOG.md`，进度和已知局限见 `ROADMAP.md`，设计见 `docs/design.md`，和别家 Harness、三家 App 的对比见 `docs/web-capabilities.md`。
 
 ## 能力
 
@@ -15,6 +15,7 @@ Peck、Pith、Pomelo 共用的网页引擎（Rust 库）：搜索、抓取、取
   - 多页文章自动接着抓、合成一篇，位置写「第 2 页〈小标题〉第 3 段」；列表页不合并。
   - 认出挡程序的验证页（Cloudflare 这类），报 `bot_check`，让模型改用 Tavily。
   - 跨行跨列的表、没有表头的表也整理成规整的 Markdown 表。
+- **缓存、段落编号**（v0.5 Phase 2，已做）：App 持有的 `PageCache`，接着读、多页、`web_find` 跟在 `web_fetch` 后面都不重抓，`fresh` 绕过；每段一个按内容算的稳定编号（和 engine-txt 同一套），重抓后没改的段编号不变。挑段落、一次几个网址、网址的规矩、WebKit 渲染在后面几个 Phase。
 - **给 Agent 的工具包**（已做）：`web_extract`、`web_find`、`web_fetch`、`web_search`、`web_crawl`、`web_map`。一份工具清单出 Rust 接口、App 里的工具和命令行（格式来自 engine-core）。
 
 ## App 怎么引用

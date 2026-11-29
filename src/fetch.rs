@@ -6,8 +6,10 @@
 //! - 自己跟跳转，每一跳重新查；默认只跟同一个网站（只差 `www.`、`http` → `https`），跳到别的网站交回新网址；
 //!   App 放开时，跳到别的网站不带 App 给的 Cookie 和 Authorization。
 //! - 超时、大小上限 App 可以改，但不超过引擎的上限（[`LIMITS`]）。超了大小按收到的处理，标 `truncated`。
+//! - App 给了缓存（[`PageCache`]）就先查它，命中不联网；`fresh` 绕过（v0.5，`docs/decisions/0010`）。
 
 use crate::Error;
+use crate::cache::{How, PageCache, Want};
 use crate::transport::{Request, Transport};
 use engine_core::Cancel;
 use engine_core::call::Zeroizing;
@@ -15,7 +17,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use url::Url;
 
 /// App 能改到的上限。
@@ -55,6 +57,10 @@ pub struct FetchOptions {
     pub proxy: Option<String>,
     /// 同一站点两次请求的间隔（App 持有，几个抓取共用一份）。
     pub pacer: Option<Arc<HostPacer>>,
+    /// 网页缓存（App 持有，几个抓取共用一份；v0.5）。不给就每次都抓。
+    pub cache: Option<Arc<PageCache>>,
+    /// 不看缓存、重抓（抓到的换掉缓存里的）。
+    pub fresh: bool,
 }
 
 impl Default for FetchOptions {
@@ -70,6 +76,8 @@ impl Default for FetchOptions {
             headers: Vec::new(),
             proxy: None,
             pacer: None,
+            cache: None,
+            fresh: false,
         }
     }
 }
@@ -82,6 +90,8 @@ impl fmt::Debug for FetchOptions {
             .field("max_redirects", &self.max_redirects)
             .field("follow_other_sites", &self.follow_other_sites)
             .field("allow_private", &self.allow_private)
+            .field("cache", &self.cache)
+            .field("fresh", &self.fresh)
             .field(
                 "headers",
                 &self.headers.iter().map(|(n, _)| n).collect::<Vec<_>>(),
@@ -106,19 +116,55 @@ pub struct Fetched {
     pub truncated: bool,
     /// 跳过的网址（按顺序，不含最后那个）。
     pub redirects: Vec<String>,
+    /// 从缓存里拿的：原来是什么时候取的（v0.5）；现抓的是 `None`。
+    pub cached_at: Option<SystemTime>,
 }
 
 /// 抓一个网址：自己跟跳转，每一跳查网址和地址。2xx 交回字节；别的状态码交 [`Error::HttpStatus`]。
+/// 给了缓存就先查（命中时 `cached_at` 有值），抓到的存进去。
 pub fn fetch(
     url: &str,
     opts: &FetchOptions,
     transport: &dyn Transport,
     cancel: &Cancel,
 ) -> Result<Fetched, Error> {
+    cancel.check().map_err(|_| Error::Cancelled)?;
+    let start = check_url(url)?;
+    let max_bytes = opts.max_bytes.min(LIMITS.max_bytes);
+    if let Some(cache) = opts.cache.as_ref().filter(|_| !opts.fresh) {
+        let want = Want {
+            allow_private: opts.allow_private,
+            follow_other_sites: opts.follow_other_sites,
+            max_bytes,
+        };
+        if let Some(hit) = cache.get(&start, &want) {
+            return Ok(hit);
+        }
+    }
+    let (got, left_site) = fetch_live(start.clone(), opts, transport, cancel)?;
+    if let Some(cache) = &opts.cache {
+        let how = How {
+            checked: !opts.allow_private,
+            left_site,
+            limit: max_bytes,
+        };
+        cache.put(&start, &got, how);
+    }
+    Ok(got)
+}
+
+/// 真去抓：交回抓到的，和跳转里有没有跳到别的网站。
+fn fetch_live(
+    start: Url,
+    opts: &FetchOptions,
+    transport: &dyn Transport,
+    cancel: &Cancel,
+) -> Result<(Fetched, bool), Error> {
     let max_redirects = opts.max_redirects.min(LIMITS.max_redirects);
-    let mut current = check_url(url)?;
+    let mut current = start;
     let start_host = host_of(&current);
     let mut redirects = Vec::new();
+    let mut left_site = false;
     for hop in 0..=max_redirects {
         cancel.check().map_err(|_| Error::Cancelled)?;
         let pinned = if opts.allow_private {
@@ -171,10 +217,13 @@ pub fn fetch(
                     to: next.to_string(),
                 });
             }
-            if !opts.follow_other_sites && !same_site(&current, &next) {
-                return Err(Error::RedirectElsewhere {
-                    to: next.to_string(),
-                });
+            if !same_site(&current, &next) {
+                if !opts.follow_other_sites {
+                    return Err(Error::RedirectElsewhere {
+                        to: next.to_string(),
+                    });
+                }
+                left_site = true;
             }
             if hop == max_redirects {
                 return Err(Error::TooManyRedirects);
@@ -188,14 +237,16 @@ pub fn fetch(
                 status: resp.status,
             });
         }
-        return Ok(Fetched {
+        let got = Fetched {
             url: current.to_string(),
             status: resp.status,
             content_type: resp.header_value("content-type").map(str::to_string),
             truncated: resp.truncated,
             bytes: resp.body,
             redirects,
-        });
+            cached_at: None,
+        };
+        return Ok((got, left_site));
     }
     Err(Error::TooManyRedirects)
 }

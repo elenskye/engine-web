@@ -1,6 +1,8 @@
 # 0001 范围、各版本做到哪、分工和 Git
 
-2026-11-27，照站主在引擎总仓库（`personal-engine-studio`，只在本机，不上 GitHub）定的事抄成本仓库自足的一份：云端 Claude 看不到总仓库，以这里为准。
+2026-11-27，照站主在引擎总仓库（`personal-engine-studio`，只在本机，不上 GitHub）定的事抄成本仓库自足的一份。
+
+> 2026-11-29 改了两处：WebKit 渲染改归引擎（`0009`），下面「归 App」里那一条作废；不再用云端开发（总仓库 `decisions/0014`），下面「分工和 Git」里云端那几条作废。接入顺序改成 Pith → Pomelo → Peck（`ROADMAP.md`）。
 
 ## 范围
 

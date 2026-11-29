@@ -4,7 +4,7 @@
 //! - 列表页（正文大半是链接的字：首页、目录、搜索结果）不跟：那里的「下一页」是更多条目，不是同一篇。
 //! - 中途哪一页没取到（出错、挡程序的验证页、没有正文），交回前面几页，[`Stopped::Failed`] 写明哪一页为什么。
 //! - 合成：正文每页之间隔一行「第 N 页：网址」；分段、图都记第几页（段号每页各自从 1 数，和单独抓那一页时一样，能逐页核对）；
-//!   链接去重；标题、作者这些用第一页的；`next_page` 是最后一页里的下一页（停在上限时有）。
+//!   链接去重；标题、作者这些用第一页的；`next_page` 是最后一页里的下一页（停在上限时有）；段落编号整篇重新编（v0.5）。
 
 use crate::{Article, Error, ExtractOptions, FetchOptions, Fetched, Transport, extract, fetch};
 use engine_core::Cancel;
@@ -183,6 +183,8 @@ fn merge(pages: Vec<(String, Article)>) -> Article {
         out.next_page = a.next_page;
         urls.push(url);
     }
+    // 段落编号整篇重新编：几页里同样的字（每页都有的一句）也不重
+    crate::blocks::with_keys(&mut out.blocks);
     out.pages = urls;
     out
 }

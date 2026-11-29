@@ -2,7 +2,7 @@
 //! 取不到正文、被网站挡了（含挡程序的验证页）、连不上时，App 给了 Tavily 密钥就改用 Tavily。PDF、图片这类原件作附件交回。
 
 use super::extract::{article_of, follow_pages, mode_of, page_lines, render, stopped_json};
-use super::{Web, tavily_key, tool_error, usage};
+use super::{Web, cache_line, fetch_opts, tavily_key, tool_error, usage};
 use crate::tavily::{self, Client, Depth};
 use crate::{Error, Mode, check_url, fetch, sniff};
 use engine_core::Cancel;
@@ -27,7 +27,7 @@ pub(super) fn web_fetch(
     ctx: &Ctx<'_>,
     quote: Option<&Quote>,
 ) -> Result<Output, ToolError> {
-    let raw = args["url"].as_str().unwrap_or_default();
+    let raw = url_or_urls(args)?;
     let url = check_url(raw).map_err(tool_error)?.to_string();
     let mode = mode_of(args);
     let via = args["via"].as_str().unwrap_or("local");
@@ -40,6 +40,33 @@ pub(super) fn web_fetch(
             by_tavily(web, &url, args, ctx, quote, Some(miss.why))
         }
         Err(miss) => Err(miss.error),
+    }
+}
+
+/// `url` 和 `urls` 二选一。
+fn url_or_urls(args: &Value) -> Result<&str, ToolError> {
+    let url = args["url"].as_str().filter(|u| !u.trim().is_empty());
+    let urls = args["urls"].as_array().filter(|u| !u.is_empty());
+    match (url, urls) {
+        (Some(u), None) => Ok(u),
+        (Some(_), Some(_)) => Err(ToolError::new(
+            "bad_args",
+            "url 和 urls 只能给一个。",
+            "读一个网址给 url；一次读几个给 urls。",
+            false,
+        )),
+        (None, Some(_)) => Err(ToolError::new(
+            "bad_args",
+            "urls 还没接上（v0.5 Phase 3）。",
+            "一个一个读：每次给一个 url。",
+            false,
+        )),
+        (None, None) => Err(ToolError::new(
+            "bad_args",
+            "要给 url 或 urls。",
+            "给要读的网址（完整的 http(s) 网址）。",
+            false,
+        )),
     }
 }
 
@@ -85,7 +112,8 @@ impl Miss {
 
 /// 本机抓。
 fn local(web: &Web, url: &str, mode: Mode, args: &Value, ctx: &Ctx<'_>) -> Result<Output, Miss> {
-    let got = fetch(url, &web.fetch, web.transport.as_ref(), ctx.cancel).map_err(Miss::of)?;
+    let opts = fetch_opts(web, args);
+    let got = fetch(url, &opts, web.transport.as_ref(), ctx.cancel).map_err(Miss::of)?;
     ctx.cancel.check().map_err(|e| Miss::tool(e.into()))?;
     // PDF、图片这类：不读，原件作附件交回，说明交给哪个工具
     if let Err(what) = sniff(&got.bytes, got.content_type.as_deref(), &got.url) {
@@ -98,11 +126,14 @@ fn local(web: &Web, url: &str, mode: Mode, args: &Value, ctx: &Ctx<'_>) -> Resul
             e.hint,
             got.url
         );
-        let data = json!({
+        let mut data = json!({
             "url": got.url, "via": "local", "status": got.status, "not_web": what.key(),
             "bytes": got.bytes.len(), "body_truncated": got.truncated, "redirects": got.redirects,
             "attachment": name,
         });
+        if let Some(at) = got.cached_at {
+            data["cached_at"] = json!(crate::cache::rfc3339(at));
+        }
         return Ok(Output {
             text,
             data,
@@ -120,9 +151,12 @@ fn local(web: &Web, url: &str, mode: Mode, args: &Value, ctx: &Ctx<'_>) -> Resul
     let article = article_of(&got.bytes, got.content_type.as_deref(), &got.url, mode)
         .map_err(|e| Miss::tool(fill_no_article(e)))?;
     // 有下一页就接着抓、合成一篇（只有取消算错）
-    let pages = follow_pages(web, article, &got.url, mode, args, ctx).map_err(Miss::tool)?;
+    let pages = follow_pages(web, &opts, article, &got.url, mode, args, ctx).map_err(Miss::tool)?;
     let article = pages.article;
     let mut head = vec![format!("网址：{}", got.url)];
+    if let Some(at) = got.cached_at {
+        head.push(cache_line(at));
+    }
     if !got.redirects.is_empty() {
         head.push(format!("跳转：{} → {}", got.redirects.join(" → "), got.url));
     }
@@ -136,6 +170,9 @@ fn local(web: &Web, url: &str, mode: Mode, args: &Value, ctx: &Ctx<'_>) -> Resul
     let mut more = json!({
         "via": "local", "status": got.status, "redirects": got.redirects, "body_truncated": got.truncated,
     });
+    if let Some(at) = got.cached_at {
+        more["cached_at"] = json!(crate::cache::rfc3339(at));
+    }
     let stopped = stopped_json(pages.stopped.as_ref());
     if !stopped.is_null() {
         more["stopped"] = stopped;

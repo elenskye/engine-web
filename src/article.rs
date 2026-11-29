@@ -168,6 +168,9 @@ pub struct Block {
     pub text: String,
     /// 合并了几页时在第几页（从 1 起）；只有一页时是 `None`。
     pub page: Option<u32>,
+    /// 段落的稳定编号（v0.5）：按这一段自己的字算的 8 个字母数字（engine-core 的 `stable_id`，和 engine-txt 同一套），
+    /// 网页别处改了、重抓以后不变；一篇里同样的字照先后加 `-2`、`-3`。`extract` 填上，合了几页的整篇重新编。
+    pub key: String,
 }
 
 impl Block {
@@ -230,6 +233,7 @@ mod tests {
             kind: BlockKind::Paragraph,
             text: "……".into(),
             page: None,
+            key: String::new(),
         };
         assert_eq!(block.label(), "〈引言 › 方法〉第 3 段");
         block.heading_path.clear();

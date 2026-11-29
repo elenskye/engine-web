@@ -71,9 +71,19 @@ pub(crate) fn number(raw: Vec<Raw>, title: Option<&str>) -> Vec<Block> {
             kind: r.kind,
             text: r.text,
             page: None,
+            key: String::new(),
         });
     }
+    with_keys(&mut out);
     out
+}
+
+/// 填上每段的稳定编号（engine-core `stable_id::assign`：一篇之内不重）。
+pub(crate) fn with_keys(blocks: &mut [Block]) {
+    let keys = engine_core::stable_id::assign(blocks.iter().map(|b| b.text.as_str()));
+    for (b, k) in blocks.iter_mut().zip(keys) {
+        b.key = k;
+    }
 }
 
 fn same_words(a: &str, b: &str) -> bool {

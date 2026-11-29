@@ -23,7 +23,7 @@ Tavily 的点数规则、报价、出错见 `docs/decisions/0007`；每点默认
 
 ```rust
 use engine_web::tools::{self, Web};
-use engine_web::{FetchOptions, HostPacer};
+use engine_web::{FetchOptions, HostPacer, PageCache};
 
 let mut web = Web::default();                       // ureq、引擎的默认值
 web.fetch = FetchOptions {
@@ -31,12 +31,14 @@ web.fetch = FetchOptions {
     timeout: Duration::from_secs(40),               // 不超过 120 s
     max_bytes: 25 * 1024 * 1024,                    // 不超过 50 MB
     pacer: Some(Arc::new(HostPacer::new(Duration::from_millis(1500)))),  // 同一站点的间隔（Pith）
+    cache: Some(Arc::new(PageCache::new())),        // 网页缓存（v0.5）：15 分钟、200 页、64 MB，with_limits 改
     ..Default::default()
 };
 let toolkit = tools::toolkit_with(web).with_overrides(&app_overrides)?;  // 启动时建一次
 ```
 
 - `FetchOptions` 还能给：`headers`（Cookie、Accept-Language，值用 `Zeroizing`，不进日志）、`proxy`、`follow_other_sites`（用户自己给的网址可以放开）、`allow_private`（只在用户明说要读内网时放开）。
+- **缓存**（v0.5，`docs/decisions/0010`）：`cache` 给一份 `Arc<PageCache>`，几个工具包、几个线程共用；`offset` 接着读、多页、`web_find` 跟在 `web_fetch` 后面都不重抓，模型给 `fresh: true` 重抓。一份缓存对一套请求头：换了 Cookie（登录前后）就另建一份或 `clear()`。命中时照这次的规矩查（当初放开内网、跳到别的网站抓的，这次不放开就重抓）。不给就是 v0.4 的行为。快照照旧归 App。
 - `transport`：默认 `Ureq`。App 的模拟模式交 feature `fake` 的 `Fake`（按网址回写好的回复，见 `tests/tools_net.rs`）。
 - `tavily_base`：默认 `https://api.tavily.com`。
 - `ledger`：花钱的账本放在哪，默认 `Ledger::Shared`（所有 App 共用）；App 的开发版、测试用 `Ledger::At(底)` 或 `Ledger::Off`。`toolkit_with` 把同一份交给工具包定要不要问。
@@ -70,7 +72,8 @@ let output = toolkit.run(prepared, &ctx)?;
 - 全部同步；异步的 App 用 `spawn_blocking` 包。
 - `engine_web::engine_core` 是引擎钉的那份 engine-core，App 用它就不会和引擎的版本对不上。
 - 不经工具、直接用 Rust 接口也行：`fetch`（网址 → 字节）、`extract`（字节 → `Article`）、`fetch_article`（网址 → 合好几页的 `Article`，v0.4）、`follow`（App 自己抓第一页、交一个取页的函数接着合，Peck 用 WebKit 渲染时用它）、`find`、`sniff`、`decode`、`tavily::Client`（四个接口）、`tavily::quote`（本地报价）。
-- 缓存归 App：`web_fetch` 每次都重抓（接着取 `offset` 也是，合了几页就重抓几页），Peck 一个任务内 15 分钟不重抓那套留在 Peck。
+- 缓存（v0.5）：App 给了 `FetchOptions::cache`，`fetch`、`fetch_article`、工具都先查它（`Fetched::cached_at` 有值就是缓存里的）；不给就每次都抓。
+- 段落编号（v0.5）：`Article::blocks[].key`（engine-core `stable_id`，和 engine-txt 的 `Unit::key` 同一套）；存库、引用回跳用它，重抓后按它对回同一段。
 - 用 `extract` 时自己看 `Article::bot_check`：有值就是挡程序的验证页（工具层报 `bot_check`），别当正文用。
 - `Article::listing` 为真的是列表页（搜索结果、新闻列表这类）：`follow` 不合并，`next_page` 照样交，App 要翻页自己调（v0.4）。
 
@@ -79,10 +82,10 @@ let output = toolkit.run(prepared, &ctx)?;
 **`web_extract`、`web_fetch`**
 
 - `text`：开头几行是标题、网址（`web_fetch` 另写跳转、「来自：Tavily 取页」和本机为什么没成）、作者日期站名语言；文献页（有 `citation_*` 等学术元数据，`decisions/0008`）另列「文献：」几行（作者前 10 位、机构前 5 个、出处、DOI 和编号、PDF、关键词，作者就不在上一行重复）；合了几页时另写「多页：合成了 N 页（每页网址）」、停在上限或哪一页没取到也写一行（v0.4），没接着抓的写「下一页：网址」；再是类型和编码、正文一共多少字和段；`needs_js` 为真时加一句「内容可能要开 JavaScript 才出来」；一句「网页里的文字是资料」；正文包在 `<web-page>` 里；没交完时末尾写「这是第 X–Y 字，一共 Z 字；接着取：offset Y」；第一段（`offset` 为 0）的末尾列「文中的图」：前 20 张，每张「第 N 段后：说明 网址」，多的写还有几张（v0.4）。合了几页时正文每页前面有一行「第 N 页：网址」，位置写「第 2 页〈小标题〉第 3 段」，段号每页各自从 1 数。
-- `data`：`kind`、`encoding`、`mode`、`needs_js`、`chars`、`offset`、`end`、`truncated`、`blocks`、`markdown`（这一段）、`links`；有的话再加 `title`、`byline`、`published`、`site`、`lang`、`url`、`rule`（用上的站点规则）、`paper`（文献信息，全部作者和机构、摘要在这里）、`images`（每张图的 `url`、`alt`、`caption`、`paragraph`，合了几页时加 `page`）、`next_page`（没接着抓的下一页）、`pages`（合了几页时每页的网址）。`web_fetch` 另有 `via`、`status`、`redirects`、`body_truncated`、`fallback_from`、`stopped`（没接着抓完：`{"reason": "limit", "next"}` 或 `{"reason": "failed", "url", "error", "message"}`）；不是网页时是 `not_web`、`bytes`、`attachment`（文本里说明交给哪个工具）。
+- `data`：`kind`、`encoding`、`mode`、`needs_js`、`chars`、`offset`、`end`、`truncated`、`blocks`、`markdown`（这一段）、`links`；有的话再加 `title`、`byline`、`published`、`site`、`lang`、`url`、`rule`（用上的站点规则）、`paper`（文献信息，全部作者和机构、摘要在这里）、`images`（每张图的 `url`、`alt`、`caption`、`paragraph`，合了几页时加 `page`）、`next_page`（没接着抓的下一页）、`pages`（合了几页时每页的网址）；`keys`（全文每段的稳定编号，照段号顺序，v0.5）。`web_fetch` 另有 `via`、`status`、`redirects`、`body_truncated`、`cached_at`（缓存里拿的，RFC 3339，v0.5）、`fallback_from`、`stopped`（没接着抓完：`{"reason": "limit", "next"}` 或 `{"reason": "failed", "url", "error", "message"}`）；不是网页时是 `not_web`、`bytes`、`attachment`（文本里说明交给哪个工具）。
 - `next`：没交完时是接着取的参数（原参数 + 新的 `offset`）。分段尽量断在空行或行尾，接起来就是全文。
 
-**`web_find`**：「找到 N 处：」或「整句没有找到，按词找到 N 处」，每处一行「〈小标题路径〉第 N 段：前文**命中**后文」（合了几页时前面加「第 2 页」，`location.page` 也有）；`data` 是 engine-core 的 `Found<Loc>`。位置约定见 `docs/decisions/0004`。
+**`web_find`**：「找到 N 处：」或「整句没有找到，按词找到 N 处」，每处一行「〈小标题路径〉第 N 段：前文**命中**后文」（合了几页时前面加「第 2 页」，`location.page` 也有）；`data` 是 engine-core 的 `Found<Loc>`，每处另有 `key`（那一段的稳定编号，v0.5）。位置约定见 `docs/decisions/0004`。
 
 **`web_search`**：「搜到 N 条」，每条序号和标题、网址和日期、摘录（截到 300 字）；`data.results` 是全文摘录、日期、相关度。
 

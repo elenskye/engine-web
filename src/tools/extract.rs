@@ -1,7 +1,7 @@
 //! `web_extract`（本机文件 → 正文）、`web_find`（在网页里找字），和 `web_fetch` 共用的「正文分段交回」。
 
-use super::{DATA_NOTE, Web, tool_error, wrap};
-use crate::{Article, ExtractOptions, Mode, Stopped, extract, fetch, find};
+use super::{DATA_NOTE, Web, cache_line, fetch_opts, tool_error, wrap};
+use crate::{Article, ExtractOptions, FetchOptions, Mode, Stopped, extract, fetch};
 use engine_core::call::{Ctx, Output, Quote, ToolError};
 use engine_core::find::{Found, Match, Query};
 use serde_json::{Value, json};
@@ -188,6 +188,8 @@ pub(super) fn render(
         "truncated": truncated,
         "blocks": article.blocks.len(),
         "markdown": segment,
+        // 全文每段的稳定编号（只进 data，不进给模型的文字）
+        "keys": article.blocks.iter().map(|b| b.key.as_str()).collect::<Vec<_>>(),
         "links": article.links.iter().map(|l| json!({"text": l.text, "url": l.url})).collect::<Vec<_>>(),
     });
     for (key, value) in [
@@ -251,6 +253,7 @@ pub(super) fn max_pages_of(args: &Value) -> usize {
 /// 本机抓到第一页以后，有下一页就接着抓、合成一篇（`web_fetch`、只给网址的 `web_find` 共用）。
 pub(super) fn follow_pages(
     web: &Web,
+    fetch_opts: &FetchOptions,
     first: Article,
     url: &str,
     mode: Mode,
@@ -262,7 +265,7 @@ pub(super) fn follow_pages(
         ..Default::default()
     };
     crate::follow(first, url, max_pages_of(args), ctx.cancel, |next| {
-        let got = fetch(next, &web.fetch, web.transport.as_ref(), ctx.cancel)?;
+        let got = fetch(next, fetch_opts, web.transport.as_ref(), ctx.cancel)?;
         let a = extract(&got.bytes, got.content_type.as_deref(), &got.url, &opts)?;
         Ok((got.url, a))
     })
@@ -504,12 +507,15 @@ pub(super) fn web_find(
             ));
         };
         let mode = mode_of(args);
-        let got =
-            fetch(&url, &web.fetch, web.transport.as_ref(), ctx.cancel).map_err(tool_error)?;
+        let opts = fetch_opts(web, args);
+        let got = fetch(&url, &opts, web.transport.as_ref(), ctx.cancel).map_err(tool_error)?;
         ctx.cancel.check()?;
         let article = article_of(&got.bytes, got.content_type.as_deref(), &got.url, mode)?;
-        let pages = follow_pages(web, article, &got.url, mode, args, ctx)?;
+        let pages = follow_pages(web, &opts, article, &got.url, mode, args, ctx)?;
         notes = page_lines(&pages.article, pages.stopped.as_ref());
+        if let Some(at) = got.cached_at {
+            notes.push(cache_line(at));
+        }
         (pages.article, Some(got.url), mode)
     };
     let query: Query =
@@ -519,7 +525,29 @@ pub(super) fn web_find(
             .filter_map(|v| v.as_str().map(str::to_string))
             .collect()
     });
-    let found: Found<crate::Loc> = find(&article, &query, under.as_deref()).map_err(tool_error)?;
+    // 命中处连着那一段的稳定编号（只进 data，不进给模型的文字；和 engine-txt 的 txt_find 一样放在每处命中上）
+    let keyed: Found<(crate::Loc, String)> =
+        crate::find::find_by(&article, &query, under.as_deref(), |b| {
+            (crate::Loc::from(b), b.key.clone())
+        })
+        .map_err(tool_error)?;
+    let keys: Vec<String> = keyed.hits.iter().map(|h| h.location.1.clone()).collect();
+    let found = Found {
+        hits: keyed
+            .hits
+            .into_iter()
+            .map(|h| engine_core::find::Hit {
+                location: h.location.0,
+                before: h.before,
+                matched: h.matched,
+                after: h.after,
+                how: h.how,
+                source: h.source,
+            })
+            .collect(),
+        total: keyed.total,
+        truncated: keyed.truncated,
+    };
     ctx.cancel.check()?;
     let mut text = match (found.total, found.hits.first().map(|h| h.how)) {
         (0, _) => "没有找到。换个说法、少几个词，或去掉 under 再试。".to_string(),
@@ -551,7 +579,12 @@ pub(super) fn web_find(
     if found.total > 0 {
         text += &format!("\n\n{DATA_NOTE}");
     }
-    let data = serde_json::to_value(&found).map_err(|_| ToolError::of("internal"))?;
+    let mut data = serde_json::to_value(&found).map_err(|_| ToolError::of("internal"))?;
+    if let Some(hits) = data["hits"].as_array_mut() {
+        for (h, k) in hits.iter_mut().zip(keys) {
+            h["key"] = json!(k);
+        }
+    }
     Ok(Output {
         text,
         data,

@@ -671,3 +671,57 @@ fn real_tavily_calls_go_into_the_shared_ledger_and_simulated_ones_do_not() {
         .unwrap();
     assert_eq!(book.entries(std::time::UNIX_EPOCH).len(), 1);
 }
+
+/// v0.5.0 还没做的例子（`tests/fixtures/pending-examples.json`）：做完一条就挪进清单。现在跑不过是对的。
+#[test]
+#[ignore = "v0.5.0 还没做的工具例子，做完一条挪进 tools/*.json"]
+fn pending_examples() {
+    let file: Value = serde_json::from_str(
+        &std::fs::read_to_string("tests/fixtures/pending-examples.json").unwrap(),
+    )
+    .unwrap();
+    let tk = toolkit(Arc::new(fake()));
+    let host = LocalHost { yes: true };
+    let cancel = Cancel::new();
+    let ctx = with_keys(&host, &cancel, &KEY);
+    let mut failed = Vec::new();
+    for (i, ex) in file["examples"].as_array().unwrap().iter().enumerate() {
+        let tool = ex["tool"].as_str().unwrap();
+        let expect = &ex["expect"];
+        let problem = match tk.call(tool, &ex["args"], &ctx) {
+            Err(e) if expect["error"].as_str() == Some(e.kind.as_str()) => None,
+            Err(e) => Some(format!("报了 {}：{}", e.kind, e.message)),
+            Ok(_) if expect["error"].is_string() => Some("该报错，没报".into()),
+            Ok(out) => {
+                let text_ok = expect["contains"]
+                    .as_str()
+                    .is_none_or(|s| out.text.contains(s));
+                let data_ok = expect["data"]
+                    .as_object()
+                    .is_none_or(|want| want.iter().all(|(k, v)| subset(v, &out.data[k])));
+                (!(text_ok && data_ok)).then(|| "结果对不上".to_string())
+            }
+        };
+        if let Some(p) = problem {
+            failed.push(format!(
+                "第 {} 条（Phase {}，{tool}）：{p}",
+                i + 1,
+                ex["phase"]
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "\n{}", failed.join("\n"));
+}
+
+/// `want` 里写了的都在 `got` 里（对象按键比，数组按位置比）。
+fn subset(want: &Value, got: &Value) -> bool {
+    match (want, got) {
+        (Value::Object(w), Value::Object(g)) => w
+            .iter()
+            .all(|(k, v)| g.get(k).is_some_and(|x| subset(v, x))),
+        (Value::Array(w), Value::Array(g)) => {
+            w.len() <= g.len() && w.iter().zip(g).all(|(a, b)| subset(a, b))
+        }
+        _ => want == got,
+    }
+}

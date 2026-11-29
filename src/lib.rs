@@ -1,7 +1,8 @@
 //! engine-web：Peck、Pith、Pomelo 共用的网页引擎（搜索、抓取、取正文）。设计见 `docs/design.md`。
 //!
 //! - 取正文（`extract`）：网页字节 → 标题、Markdown 正文、分段、链接、元数据；`find` 在里面找字。
-//! - 抓取（`fetch`）：网址 → 字节，跳转、内网、大小、超时的规矩在这里；发请求经 `Transport`（默认 ureq）。
+//! - 抓取（`fetch`）：网址 → 字节，跳转、内网、大小、超时的规矩在这里；发请求经 `Transport`（默认 ureq）；
+//!   App 持有的缓存 `PageCache`（v0.5）。
 //! - Tavily（`tavily`）：搜索、取页、爬站、站内地图，本地报价、按回复记点数。
 //! - `tools` 是给 Agent 的工具包（`web_extract`、`web_find`、`web_fetch`、`web_search`、`web_crawl`、`web_map`）。
 //!
@@ -9,6 +10,7 @@
 
 mod article;
 mod blocks;
+mod cache;
 mod decode;
 mod error;
 #[cfg(feature = "fake")]
@@ -25,6 +27,7 @@ pub mod transport;
 pub use article::{
     Article, Author, Block, BlockKind, ExtractOptions, Image, Kind, Link, Mode, Paper, PaperId,
 };
+pub use cache::PageCache;
 pub use decode::decode;
 /// 钉的 engine-core（`Query`、`Found`、`Toolkit`、`Ctx`……），App 用同一份。
 pub use engine_core;

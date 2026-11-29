@@ -44,6 +44,16 @@ pub fn find(
     query: &Query,
     under: Option<&[String]>,
 ) -> Result<Found<Loc>, Error> {
+    find_by(article, query, under, |b| Loc::from(b))
+}
+
+/// 同 [`find`]，命中的位置由 `at(那一段)` 给（工具要连着段落编号交回）。
+pub(crate) fn find_by<L>(
+    article: &Article,
+    query: &Query,
+    under: Option<&[String]>,
+    at: impl Fn(&Block) -> L,
+) -> Result<Found<L>, Error> {
     let scopes = match under.filter(|u| !u.is_empty()) {
         Some(under) => {
             let scopes = sections(&article.blocks, under);
@@ -62,7 +72,7 @@ pub fn find(
         {
             continue;
         }
-        finder.scan(&block.text, Source::Text, |_| Loc::from(block));
+        finder.scan(&block.text, Source::Text, |_| at(block));
     }
     Ok(finder.finish())
 }

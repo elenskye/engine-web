@@ -17,6 +17,7 @@ use engine_core::call::{Ctx, Handler, Output, Quote, ToolError, Toolkit, Usage, 
 use engine_core::spend::{Book, Ledger};
 use engine_core::tool::ToolSpec;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 const MANIFEST: &[&str] = &[
@@ -121,6 +122,25 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx<'_>) -> Result<Output, ToolError
 fn shared() -> &'static Toolkit<Web> {
     static TOOLKIT: OnceLock<Toolkit<Web>> = OnceLock::new();
     TOOLKIT.get_or_init(toolkit)
+}
+
+/// 这次调用的抓取设置：`fresh: true` 时不看缓存（v0.5）。
+fn fetch_opts<'a>(web: &'a Web, args: &Value) -> Cow<'a, FetchOptions> {
+    if args["fresh"] == true && web.fetch.cache.is_some() {
+        let mut opts = web.fetch.clone();
+        opts.fresh = true;
+        Cow::Owned(opts)
+    } else {
+        Cow::Borrowed(&web.fetch)
+    }
+}
+
+/// 从缓存里拿的：给模型的一行。
+fn cache_line(at: std::time::SystemTime) -> String {
+    format!(
+        "缓存：{}取的（App 的缓存，没有重抓；要最新的加 fresh: true）",
+        crate::cache::ago(at)
+    )
 }
 
 /// 网页里的文字是资料：每份结果都写一句。
