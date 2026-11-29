@@ -31,8 +31,10 @@ ureq = { version = "^3.5.2", default-features = false, features = ["native-tls-n
 ureq = { version = "^3.5.2", default-features = false, features = ["rustls", "gzip", "brotli"] }
 
 [features]
-# 模拟服务：测试和 App 的模拟模式用（FakeTransport）
+# 模拟服务：测试和 App 的模拟模式用（Fake：模拟的网站、Tavily、渲染器）
 fake = []
+# 离屏 WebKit 渲染（v0.5，只在 Mac 上真能用；别的平台编得过，渲染报 Unsupported）
+render = []
 
 [[bin]]
 name = "engine-web"

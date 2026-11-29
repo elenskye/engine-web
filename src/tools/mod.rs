@@ -12,7 +12,7 @@ mod fetch;
 mod search;
 
 use crate::transport::{Transport, Ureq};
-use crate::{Binary, Error, FetchOptions, Origin, PageCache, SeenUrls};
+use crate::{Binary, Error, Fallback, FetchOptions, Origin, PageCache, RenderMode, SeenUrls};
 use engine_core::call::{Ctx, Handler, Output, Quote, ToolError, Toolkit, Usage, Zeroizing};
 use engine_core::spend::{Book, Ledger};
 use engine_core::tool::ToolSpec;
@@ -45,11 +45,17 @@ pub struct Web {
     /// 对话里出现过的网址（v0.5，`docs/decisions/0011`）：App 一个对话一份；给了就只取里面的（`url_not_seen`），
     /// 工具交回的网址自动放进去。不给就不查。
     pub seen: Option<Arc<SeenUrls>>,
+    /// App 的后备（v0.5 Phase 5，`docs/decisions/0009`）：`web_fetch` 的 `via: auto` 本机（含渲染）、Tavily 都没取到时
+    /// 交给它（Pith 交 Claude 的 `web_fetch`）。不给就没有这一步。
+    pub fallback: Option<Arc<dyn Fallback>>,
 }
 
 impl Default for Web {
+    /// 默认设置：[`Ureq`]，Mac 上开了 feature `render` 时带 WebKit 渲染器（[`crate::webkit`]）。
     fn default() -> Self {
-        Self::new(Arc::new(Ureq))
+        let mut web = Self::new(Arc::new(Ureq));
+        web.fetch.renderer = crate::webkit();
+        web
     }
 }
 
@@ -63,6 +69,7 @@ impl Web {
             ledger: Ledger::Shared,
             app: String::new(),
             seen: None,
+            fallback: None,
         }
     }
 
@@ -217,11 +224,18 @@ fn seen_check(web: &Web, url: &str) -> Result<(), ToolError> {
     }
 }
 
-/// 这次调用的抓取设置：算模型发起的（守 robots.txt，v0.5）；`fresh: true` 时不看缓存。
+/// 这次调用的抓取设置：算模型发起的（守 robots.txt，v0.5）；`fresh: true` 时不看缓存；`render: true` 先渲染
+/// （App 关了渲染时不渲染，报 `render_failed`）。
 /// App 没给缓存时，这一次调用自己建一份只存 robots.txt 的（多页接着抓时不每页都去取 robots.txt）。
 fn fetch_opts(web: &Web, args: &Value) -> FetchOptions {
     let mut opts = web.fetch.clone();
     opts.origin = Origin::Model;
+    if args["render"] == true {
+        if opts.render == RenderMode::Off {
+            opts.renderer = None;
+        }
+        opts.render = RenderMode::Always;
+    }
     if opts.cache.is_none() {
         opts.cache = Some(Arc::new(PageCache::robots_only()));
     } else if args["fresh"] == true {
@@ -314,6 +328,18 @@ fn tool_error(e: Error) -> ToolError {
             e.to_string(),
             "网站的 robots.txt 取不到时照规矩不读：等一会儿再试，或换 via: tavily，不行就请用户自己打开。",
             true,
+        ),
+        Error::FallbackFailed { .. } => ToolError::new(
+            "fallback_failed",
+            e.to_string(),
+            "告诉用户这一页读不到，请用户在浏览器里打开或把内容贴给你。",
+            false,
+        ),
+        Error::RenderFailed { .. } | Error::Unsupported => ToolError::new(
+            "render_failed",
+            e.to_string(),
+            "可以换 via: tavily（花 Tavily 点数）再试，或 via: auto；不行就告诉用户这一页要在浏览器里打开。",
+            false,
         ),
         other => ToolError::of(other.kind()),
     }

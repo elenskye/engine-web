@@ -1,15 +1,17 @@
-//! `web_fetch`：网址（或 `urls` 几个网址）→ 正文。默认本机抓（免费）；`via: tavily` 改用 Tavily 取页（计费）；`via: auto` 先本机，
-//! 取不到正文、被网站挡了（含挡程序的验证页）、连不上时，App 给了 Tavily 密钥就改用 Tavily。PDF、图片这类原件作附件交回。
+//! `web_fetch`：网址（或 `urls` 几个网址）→ 正文。默认本机抓（免费），要开 JavaScript 的页在本机渲染（v0.5）；
+//! `via: tavily` 改用 Tavily 取页（计费）；`via: auto` 先本机（含渲染），取不到正文、被网站挡了（含挡程序的验证页）、
+//! 连不上时，App 给了 Tavily 密钥就改用 Tavily，还不行再交 App 的后备（`Web::fallback`，v0.5）。
+//! PDF、图片这类原件作附件交回。
 
 use super::extract::{
-    Shape, article_of, fetched_article, follow_pages, mode_of, page_lines, render_as, stopped_json,
-    wanted,
+    Shape, article_of, fetched_article, follow_pages, mode_of, page_lines, render_as, render_line,
+    stopped_json, wanted,
 };
 use super::{
     DATA_NOTE, Web, cache_line, fetch_opts, seen_check, tavily_check, tavily_key, tool_error, usage,
 };
 use crate::tavily::{self, Client, Depth};
-use crate::{Article, Error, FetchOptions, Mode, check_url, fetch, sniff};
+use crate::{Article, Error, Fallback, FetchOptions, Mode, check_url, fetch, sniff};
 use engine_core::Cancel;
 use engine_core::call::{Attachment, AttachmentContent, Ctx, Files, Output, Quote, ToolError};
 use serde_json::{Value, json};
@@ -116,13 +118,99 @@ fn one(
         tavily_check(web, &url, ctx)?;
         return tavily_one(web, &url, args, ctx, quote, None, &shape);
     }
-    match local(web, &fetch_opts(web, args), &url, mode, args, ctx) {
-        Ok(got) => got.output(mode, &shape, args),
-        Err(miss) if via == "auto" && miss.fallback && ctx.keys.get("tavily").is_some() => {
-            tavily_one(web, &url, args, ctx, quote, Some(miss.why), &shape)
+    let miss = match local(web, &fetch_opts(web, args), &url, mode, args, ctx) {
+        Ok(got) => return got.output(mode, &shape, args),
+        Err(miss) if via == "auto" && miss.fallback => miss,
+        Err(miss) => return Err(miss.error),
+    };
+    // via: auto 本机没成：Tavily（App 给了密钥），再 App 的后备
+    let mut why = miss.why.clone();
+    let mut used = None;
+    if ctx.keys.get("tavily").is_some() {
+        match tavily_one(web, &url, args, ctx, quote, Some(miss.why.clone()), &shape) {
+            Ok(out) => return Ok(out),
+            Err(e) if e.kind == "cancelled" || web.fallback.is_none() => return Err(e),
+            Err(e) => {
+                why = format!("{why}；Tavily 也没取到：{}", e.message);
+                used = e.usage.map(|u| *u);
+            }
         }
-        Err(miss) => Err(miss.error),
     }
+    let Some(fallback) = &web.fallback else {
+        return Err(miss.error);
+    };
+    let got = by_app(fallback.as_ref(), &url, &why, mode, ctx).map_err(|e| {
+        let e = if e.kind == "cancelled" {
+            e
+        } else {
+            with_fallback(miss.error.clone(), &e.message)
+        };
+        e.with_usage(used.clone())
+    })?;
+    let mut out = got
+        .output(mode, &shape, args)
+        .map_err(|e| e.with_usage(used.clone()))?;
+    out.usage = used;
+    Ok(out)
+}
+
+/// 后备也没成：本机抓的错，说明后面接上后备为什么没成。
+fn with_fallback(local: ToolError, fallback_why: &str) -> ToolError {
+    ToolError::new(
+        local.kind,
+        format!("{}{fallback_why}", local.message),
+        local.hint,
+        local.retry,
+    )
+}
+
+/// 交给 App 的后备取一页（`via: auto` 最后一步）：交回的照同一条路取正文；`from` 是前面为什么没成。
+fn by_app(
+    fallback: &dyn Fallback,
+    url: &str,
+    from: &str,
+    mode: Mode,
+    ctx: &Ctx<'_>,
+) -> Result<Got, ToolError> {
+    let name = fallback.name().to_string();
+    let fallen = fallback.fetch(url, ctx.cancel).map_err(|e| match e {
+        Error::Cancelled => ToolError::of("cancelled"),
+        Error::FallbackFailed { .. } => tool_error(e),
+        other => tool_error(Error::FallbackFailed {
+            name: name.clone(),
+            why: other.to_string(),
+        }),
+    })?;
+    ctx.cancel.check()?;
+    let page_url = if fallen.url.trim().is_empty() {
+        url.to_string()
+    } else {
+        fallen.url.clone()
+    };
+    let article = article_of(
+        &fallen.body,
+        fallen.content_type.as_deref(),
+        &page_url,
+        mode,
+    )
+    .map_err(|e| {
+        tool_error(Error::FallbackFailed {
+            name: name.clone(),
+            why: e.message,
+        })
+    })?;
+    let head = vec![
+        format!("网址：{page_url}"),
+        format!("来自：App 的后备（{name}；本机没有直接抓到）"),
+        format!("本机抓没成：{from}"),
+    ];
+    let more = json!({"via": "app", "fallback": name, "fallback_from": from});
+    Ok(Got::Page {
+        article: Box::new(article),
+        url: page_url,
+        head,
+        more,
+    })
 }
 
 /// 读到的一页：正文（还没分段交回），或不是网页的原件（已经写好的结果）。
@@ -182,13 +270,16 @@ impl Miss {
     }
 
     fn tool(error: ToolError) -> Self {
-        let why = if error.kind == "bot_check" {
+        let why = if matches!(error.kind.as_str(), "bot_check" | "render_failed") {
             error.message.clone()
         } else {
             "这个网页里没读到正文。".into()
         };
         Self {
-            fallback: matches!(error.kind.as_str(), "no_article" | "bot_check"),
+            fallback: matches!(
+                error.kind.as_str(),
+                "no_article" | "bot_check" | "render_failed"
+            ),
             why,
             error,
         }
@@ -239,7 +330,7 @@ fn local(
             ..Output::default()
         }));
     }
-    let article =
+    let (article, rendering) =
         fetched_article(web, opts, &got, mode, ctx).map_err(|e| Miss::tool(fill_no_article(e)))?;
     // 有下一页就接着抓、合成一篇（只有取消算错）
     let pages = follow_pages(web, opts, article, &got.url, mode, args, ctx).map_err(Miss::tool)?;
@@ -257,10 +348,19 @@ fn local(
             size(web.fetch.max_bytes.min(crate::LIMITS.max_bytes) as usize)
         ));
     }
+    let rendered = rendering.as_ref().map(render_line);
+    if let Some((line, _)) = &rendered {
+        head.push(line.clone());
+    }
     head.extend(page_lines(&article, pages.stopped.as_ref()));
     let mut more = json!({
         "via": "local", "status": got.status, "redirects": got.redirects, "body_truncated": got.truncated,
     });
+    if let Some((_, fields)) = rendered {
+        for (k, v) in fields.as_object().into_iter().flatten() {
+            more[k] = v.clone();
+        }
+    }
     if let Some(at) = got.cached_at {
         more["cached_at"] = json!(crate::cache::rfc3339(at));
     }
@@ -284,7 +384,7 @@ fn fill_no_article(e: ToolError) -> ToolError {
     ToolError::new(
         "no_article",
         "这个网页里没读到正文。",
-        "多半要开 JavaScript 才有正文：可以换 via: tavily（花 Tavily 点数）再试，或换 mode: full，不行就告诉用户。",
+        "多半要开 JavaScript 才有正文：可以加 render: true 在本机渲染，或换 via: tavily（花 Tavily 点数）再试，不行就告诉用户。",
         false,
     )
 }
@@ -405,6 +505,9 @@ fn many(
     let mut slots: Vec<Option<Result<Got, ToolError>>> = Vec::with_capacity(list.len());
     // 要交给 Tavily 的：第几个、网址、本机抓为什么没成
     let mut to_tavily: Vec<(usize, String, Option<String>)> = Vec::new();
+    // 要交给 App 的后备的（没有 Tavily 密钥，或 Tavily 也没成）；本机抓的错留着，后备也没成时报它
+    let mut to_app: Vec<(usize, String, String)> = Vec::new();
+    let mut misses: Vec<(usize, ToolError)> = Vec::new();
     for (i, raw) in list.iter().enumerate() {
         ctx.cancel.check()?;
         let url = match check_url(raw) {
@@ -433,7 +536,13 @@ fn many(
             Ok(got) => slots.push(Some(Ok(got))),
             Err(miss) if miss.error.kind == "cancelled" => return Err(miss.error),
             Err(miss) if via == "auto" && miss.fallback && has_key => {
+                misses.push((i, miss.error.clone()));
                 to_tavily.push((i, url, Some(miss.why)));
+                slots.push(None);
+            }
+            Err(miss) if via == "auto" && miss.fallback && web.fallback.is_some() => {
+                misses.push((i, miss.error.clone()));
+                to_app.push((i, url, miss.why));
                 slots.push(None);
             }
             Err(miss) => slots.push(Some(Err(miss.error))),
@@ -445,19 +554,43 @@ fn many(
             .iter()
             .map(|(_, u, why)| (u.clone(), why.clone()))
             .collect();
-        match by_tavily(web, &asks, args, ctx, quote) {
+        let results = match by_tavily(web, &asks, args, ctx, quote) {
             Ok((results, u)) => {
-                for ((i, _, _), r) in to_tavily.iter().zip(results) {
-                    slots[*i] = Some(r);
-                }
                 used = Some(u);
+                results
             }
             Err(e) if e.kind == "cancelled" => return Err(e),
-            Err(e) => {
-                for (i, _, _) in &to_tavily {
-                    slots[*i] = Some(Err(e.clone()));
+            Err(e) => to_tavily.iter().map(|_| Err(e.clone())).collect(),
+        };
+        for ((i, url, why), r) in to_tavily.into_iter().zip(results) {
+            match r {
+                Err(e) if web.fallback.is_some() => {
+                    let why = format!(
+                        "{}；Tavily 也没取到：{}",
+                        why.unwrap_or_default(),
+                        e.message
+                    );
+                    to_app.push((i, url, why));
                 }
+                r => slots[i] = Some(r),
             }
+        }
+    }
+    // 本机、Tavily 都没成的交 App 的后备（一个一个来）
+    if let Some(fallback) = &web.fallback {
+        to_app.sort_by_key(|(i, _, _)| *i);
+        for (i, url, why) in to_app {
+            ctx.cancel.check()?;
+            let local_error = misses
+                .iter()
+                .find(|(j, _)| *j == i)
+                .map(|(_, e)| e.clone())
+                .unwrap_or_else(|| ToolError::of("no_article"));
+            slots[i] = Some(match by_app(fallback.as_ref(), &url, &why, mode, ctx) {
+                Ok(got) => Ok(got),
+                Err(e) if e.kind == "cancelled" => return Err(e),
+                Err(e) => Err(with_fallback(local_error, &e.message)),
+            });
         }
     }
     let slots: Vec<Result<Got, ToolError>> = slots

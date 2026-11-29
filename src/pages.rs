@@ -5,10 +5,13 @@
 //! - 中途哪一页没取到（出错、挡程序的验证页、没有正文），交回前面几页，[`Stopped::Failed`] 写明哪一页为什么。
 //! - 合成：正文每页之间隔一行「第 N 页：网址」；分段、图都记第几页（段号每页各自从 1 数，和单独抓那一页时一样，能逐页核对）；
 //!   链接去重；标题、作者这些用第一页的；`next_page` 是最后一页里的下一页（停在上限时有）；段落编号整篇重新编（v0.5）。
+//! - 每一页都照 [`read_page`]：太薄先换网站的 Markdown 版，还薄再渲染（v0.5）。
 
+use crate::render::RenderMode;
 use crate::{Article, Error, ExtractOptions, FetchOptions, Fetched, Transport, extract, fetch};
 use engine_core::Cancel;
 use std::collections::HashSet;
+use std::time::SystemTime;
 
 /// 默认最多合几页。
 pub const DEFAULT_MAX_PAGES: usize = 10;
@@ -31,15 +34,147 @@ pub struct Pages {
     pub stopped: Option<Stopped>,
 }
 
-/// 抓到的一篇文章：第一页的抓取结果（原件是第一页的）、合好的正文。
+/// 抓到的一篇文章：第一页的抓取结果（原件是第一页的，没渲染的）、合好的正文。
 #[derive(Debug, Clone)]
 pub struct FetchedArticle {
     pub first: Fetched,
     pub article: Article,
     pub stopped: Option<Stopped>,
+    /// 第一页渲染了没有（v0.5 Phase 5）：没试过渲染是 `None`。
+    pub rendering: Option<Rendering>,
 }
 
-/// 抓一篇文章：抓第一页、取正文，有下一页就接着抓、合成一篇。`max_pages` 是最多几页（1 就只抓这一页）。
+/// 一页渲染了没有（v0.5 Phase 5，`docs/decisions/0009`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendering {
+    /// 谁渲染的（渲染器的名字，`WebKit`）。
+    pub by: String,
+    /// 是要求渲染的（`RenderMode::Always`、工具的 `render: true`）；不然是网页太薄自动渲染的。
+    pub asked: bool,
+    /// 没成的原因：交回的是没渲染的网页。成了是 `None`，正文是渲染后的。
+    pub failed: Option<Error>,
+    /// 渲染完的网址（成了才有）。
+    pub url: Option<String>,
+    /// 渲染过的页从缓存里拿的：原来是什么时候渲染的。
+    pub cached_at: Option<SystemTime>,
+}
+
+/// 抓到的一页 → 正文（`fetch_article`、多页接着抓、工具包共用）：
+///
+/// - 挡程序的验证页、不是网页的照原样交（不渲染：不绕网站的防护）。
+/// - `RenderMode::Always`：先渲染；没成照 `Auto` 走，`Rendering::failed` 写原因。
+/// - 网页太薄（要开 JavaScript、没读到正文）时先要网站的 Markdown 版（v0.5 Phase 4），还薄、App 交了渲染器就渲染
+///   （`Auto`）；渲染后字没多出来就留原来的。
+///
+/// 只有取消算错（第一页的 `extract` 错照原样交）；正文为空时由调用方报 `no_article` 或 `render_failed`。
+pub(crate) fn read_page(
+    got: &Fetched,
+    opts: &FetchOptions,
+    transport: &dyn Transport,
+    cancel: &Cancel,
+    eopts: &ExtractOptions,
+) -> Result<(Article, Option<Rendering>), Error> {
+    let article = extract(&got.bytes, got.content_type.as_deref(), &got.url, eopts)?;
+    if article.bot_check.is_some() || article.kind != crate::Kind::Html {
+        return Ok((article, None));
+    }
+    let by = || {
+        opts.renderer
+            .as_ref()
+            .map_or_else(|| "WebKit".to_string(), |r| r.name().to_string())
+    };
+    let mut tried = None;
+    if opts.render == RenderMode::Always {
+        match render_page(&got.url, opts, transport, cancel, eopts) {
+            Ok((a, mut r)) => {
+                r.asked = true;
+                return Ok((a, Some(r)));
+            }
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(e) => {
+                tried = Some(Rendering {
+                    by: by(),
+                    asked: true,
+                    failed: Some(e),
+                    url: None,
+                    cached_at: None,
+                });
+            }
+        }
+    }
+    let article = rescue(article, &got.url, opts, transport, cancel, eopts)?;
+    let thin = article.needs_js || article.markdown.trim().is_empty();
+    if tried.is_some() || !thin || opts.render != RenderMode::Auto || opts.renderer.is_none() {
+        return Ok((article, tried));
+    }
+    match render_page(&got.url, opts, transport, cancel, eopts) {
+        Ok((a, r)) if chars(&a) > chars(&article) => Ok((a, Some(r))),
+        Ok(_) => Ok((
+            article,
+            Some(Rendering {
+                by: by(),
+                asked: false,
+                failed: Some(Error::RenderFailed {
+                    why: "渲染后的正文没有多出字来。".into(),
+                }),
+                url: None,
+                cached_at: None,
+            }),
+        )),
+        Err(Error::Cancelled) => Err(Error::Cancelled),
+        Err(e) => Ok((
+            article,
+            Some(Rendering {
+                by: by(),
+                asked: false,
+                failed: Some(e),
+                url: None,
+                cached_at: None,
+            }),
+        )),
+    }
+}
+
+fn chars(a: &Article) -> usize {
+    a.markdown.trim().chars().count()
+}
+
+/// 渲染一页、取正文：渲染后是验证页交 `bot_check`，还是没有正文交 `render_failed`。
+fn render_page(
+    url: &str,
+    opts: &FetchOptions,
+    transport: &dyn Transport,
+    cancel: &Cancel,
+    eopts: &ExtractOptions,
+) -> Result<(Article, Rendering), Error> {
+    let got = crate::render::render(url, opts, transport, cancel)?;
+    let a = extract(&got.bytes, got.content_type.as_deref(), &got.url, eopts)?;
+    if let Some(by) = a.bot_check {
+        return Err(Error::BotCheck { by });
+    }
+    if a.markdown.trim().is_empty() {
+        return Err(Error::RenderFailed {
+            why: "渲染后还是没读到正文。".into(),
+        });
+    }
+    let by = opts
+        .renderer
+        .as_ref()
+        .map_or_else(|| "WebKit".to_string(), |r| r.name().to_string());
+    Ok((
+        a,
+        Rendering {
+            by,
+            asked: false,
+            failed: None,
+            url: Some(got.url),
+            cached_at: got.cached_at,
+        },
+    ))
+}
+
+/// 抓一篇文章：抓第一页、取正文（太薄先换 Markdown 版、还薄再渲染，见 [`FetchOptions::render`]），有下一页就接着抓、
+/// 合成一篇。`max_pages` 是最多几页（1 就只抓这一页）。
 /// 第一页的错照原样交（不是网页交 [`Error::NotWeb`]）；后面哪一页没成写在 `stopped` 里。
 pub fn fetch_article(
     url: &str,
@@ -50,34 +185,17 @@ pub fn fetch_article(
     max_pages: usize,
 ) -> Result<FetchedArticle, Error> {
     let first = fetch(url, fetch_opts, transport, cancel)?;
-    let article = extract(
-        &first.bytes,
-        first.content_type.as_deref(),
-        &first.url,
-        extract_opts,
-    )?;
-    let article = rescue(
-        article,
-        &first.url,
-        fetch_opts,
-        transport,
-        cancel,
-        extract_opts,
-    )?;
+    let (article, rendering) = read_page(&first, fetch_opts, transport, cancel, extract_opts)?;
     let pages = follow(article, &first.url, max_pages, cancel, |next| {
         let got = fetch(next, fetch_opts, transport, cancel)?;
-        let a = extract(
-            &got.bytes,
-            got.content_type.as_deref(),
-            &got.url,
-            extract_opts,
-        )?;
+        let (a, _) = read_page(&got, fetch_opts, transport, cancel, extract_opts)?;
         Ok((got.url, a))
     })?;
     Ok(FetchedArticle {
         first,
         article: pages.article,
         stopped: pages.stopped,
+        rendering,
     })
 }
 
@@ -85,7 +203,7 @@ pub fn fetch_article(
 /// 网页写了 Markdown 版的网址（同一网站的）就取它，不然同一个网址用 `Accept: text/markdown` 再要一次。
 /// 拿到的是 Markdown、字比网页多才换；标题、作者、日期、站名、语言、文献信息 Markdown 里没有的照网页补。
 /// 有站点规则的、验证页、App 关了（`markdown_rescue`）的不再要。再要没成就照原样交回网页的（只有取消算错）。
-pub(crate) fn rescue(
+fn rescue(
     article: Article,
     url: &str,
     fetch_opts: &FetchOptions,

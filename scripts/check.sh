@@ -9,5 +9,8 @@ trap 'rm -rf "$ENGINE_LEDGER_DIR"' EXIT
 cargo fmt --check
 cargo test
 cargo test --features fake
+# 渲染（v0.5）：Mac 上真开 WebKit（本机起夹具，不联网）
+cargo test --features fake,render
 cargo clippy --all-targets -- -D warnings
 cargo clippy --all-targets --features fake -- -D warnings
+cargo clippy --all-targets --features fake,render -- -D warnings

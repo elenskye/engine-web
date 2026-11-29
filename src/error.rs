@@ -73,6 +73,17 @@ pub enum Error {
     RobotsUnreachable {
         why: String,
     },
+    /// 渲染没成（v0.5 Phase 5）：超时、出错、渲染后还是没有正文、跳到了别的网站。`why` 是一句中文原因。
+    RenderFailed {
+        why: String,
+    },
+    /// 这台机器、这个配置不能渲染：不在 Mac 上、没开 feature `render`，或 App 没交渲染器（v0.5 Phase 5）。
+    Unsupported,
+    /// App 交的后备也没取到（v0.5 Phase 5）：`name` 是后备的名字，`why` 是 App 给的原因。
+    FallbackFailed {
+        name: String,
+        why: String,
+    },
 }
 
 impl Error {
@@ -103,6 +114,8 @@ impl Error {
             Self::NotSeen { .. } => "url_not_seen",
             Self::Blocked { .. } => "url_blocked",
             Self::RobotsDisallowed { .. } | Self::RobotsUnreachable { .. } => "robots_disallowed",
+            Self::RenderFailed { .. } | Self::Unsupported => "render_failed",
+            Self::FallbackFailed { .. } => "fallback_failed",
         }
     }
 }
@@ -168,6 +181,11 @@ impl fmt::Display for Error {
                 f,
                 "这个网站的 robots.txt 暂时取不到（{why}），照规矩先不读。"
             ),
+            Self::RenderFailed { why } => write!(f, "用 WebKit 渲染这个网页没成：{why}"),
+            Self::Unsupported => {
+                f.write_str("这里不能用 WebKit 渲染（只有 Mac 上有，App 也要打开渲染）。")
+            }
+            Self::FallbackFailed { name, why } => write!(f, "App 的后备（{name}）也没取到：{why}"),
         }
     }
 }
@@ -290,6 +308,20 @@ mod tests {
             (Error::RateLimited, "rate_limited"),
             (Error::Service, "service"),
             (Error::Cancelled, "cancelled"),
+            (
+                Error::RenderFailed {
+                    why: "超时了。".into(),
+                },
+                "render_failed",
+            ),
+            (Error::Unsupported, "render_failed"),
+            (
+                Error::FallbackFailed {
+                    name: "Claude web_fetch".into(),
+                    why: "没有密钥。".into(),
+                },
+                "fallback_failed",
+            ),
         ];
         for (error, kind) in all {
             assert_eq!(error.kind(), kind);

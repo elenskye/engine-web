@@ -1,7 +1,9 @@
 //! `web_extract`（本机文件 → 正文）、`web_find`（在网页里找字），和 `web_fetch` 共用的「正文分段交回」。
 
 use super::{DATA_NOTE, Web, cache_line, fetch_opts, seen_check, tool_error, wrap};
-use crate::{Article, ExtractOptions, FetchOptions, Fetched, Mode, Stopped, extract, fetch};
+use crate::{
+    Article, ExtractOptions, FetchOptions, Fetched, Mode, Rendering, Stopped, extract, fetch,
+};
 use engine_core::call::{Ctx, Output, Quote, ToolError};
 use engine_core::find::{Found, Match, Query};
 use serde_json::{Value, json};
@@ -36,37 +38,57 @@ pub(super) fn article_of(
     Ok(article)
 }
 
-/// 抓到的网页 → 正文：网页太薄（要开 JavaScript、没读到正文）时再要网站的 Markdown 版（v0.5，`decisions/0011`）；
-/// 挡程序的验证页交 `bot_check`，正文为空交 `no_article`。
+/// 抓到的网页 → 正文（`crate::pages::read_page`）：网页太薄先换网站的 Markdown 版（v0.5 Phase 4），还薄再渲染（Phase 5）；
+/// 挡程序的验证页交 `bot_check`；正文为空交 `no_article`，试过渲染没成的交 `render_failed`。
 pub(super) fn fetched_article(
     web: &Web,
     opts: &FetchOptions,
     got: &Fetched,
     mode: Mode,
     ctx: &Ctx<'_>,
-) -> Result<Article, ToolError> {
+) -> Result<(Article, Option<Rendering>), ToolError> {
     let eopts = ExtractOptions {
         mode,
         ..Default::default()
     };
-    let article =
-        extract(&got.bytes, got.content_type.as_deref(), &got.url, &eopts).map_err(tool_error)?;
+    let (article, rendering) =
+        crate::pages::read_page(got, opts, web.transport.as_ref(), ctx.cancel, &eopts)
+            .map_err(tool_error)?;
     if let Some(by) = article.bot_check {
         return Err(tool_error(crate::Error::BotCheck { by }));
     }
-    let article = crate::pages::rescue(
-        article,
-        &got.url,
-        opts,
-        web.transport.as_ref(),
-        ctx.cancel,
-        &eopts,
-    )
-    .map_err(tool_error)?;
     if article.markdown.trim().is_empty() {
-        return Err(ToolError::of("no_article"));
+        return Err(match rendering.and_then(|r| r.failed) {
+            Some(e) => tool_error(e),
+            None => ToolError::of("no_article"),
+        });
     }
-    Ok(article)
+    Ok((article, rendering))
+}
+
+/// 渲染的那一行（工具结果开头）和 `data` 里的字段。没试过渲染是 `None`。
+pub(super) fn render_line(r: &Rendering) -> (String, Value) {
+    match &r.failed {
+        None => {
+            let why = if r.asked {
+                "render: true"
+            } else {
+                "网页要开 JavaScript 才有正文"
+            };
+            let cached = r
+                .cached_at
+                .map(|at| format!("；缓存里的，{}渲染的", crate::cache::ago(at)))
+                .unwrap_or_default();
+            (
+                format!("渲染：用 {} 渲染过（{why}{cached}）", r.by),
+                json!({"rendered": true}),
+            )
+        }
+        Some(e) => (
+            format!("渲染：用 {} 渲染没成（{e}），下面是没渲染的网页", r.by),
+            json!({"rendered": false, "render_error": e.to_string()}),
+        ),
+    }
 }
 
 /// `url` 参数：给了就要是完整的 http(s) 网址。
@@ -488,7 +510,8 @@ pub(super) fn follow_pages(
     };
     crate::follow(first, url, max_pages_of(args), ctx.cancel, |next| {
         let got = fetch(next, fetch_opts, web.transport.as_ref(), ctx.cancel)?;
-        let a = extract(&got.bytes, got.content_type.as_deref(), &got.url, &opts)?;
+        let (a, _) =
+            crate::pages::read_page(&got, fetch_opts, web.transport.as_ref(), ctx.cancel, &opts)?;
         Ok((got.url, a))
     })
     .map_err(tool_error)
@@ -733,11 +756,14 @@ pub(super) fn web_find(
         let opts = fetch_opts(web, args);
         let got = fetch(&url, &opts, web.transport.as_ref(), ctx.cancel).map_err(tool_error)?;
         ctx.cancel.check()?;
-        let article = fetched_article(web, &opts, &got, mode, ctx)?;
+        let (article, rendering) = fetched_article(web, &opts, &got, mode, ctx)?;
         let pages = follow_pages(web, &opts, article, &got.url, mode, args, ctx)?;
         notes = page_lines(&pages.article, pages.stopped.as_ref());
         if let Some(at) = got.cached_at {
             notes.push(cache_line(at));
+        }
+        if let Some(r) = &rendering {
+            notes.push(render_line(r).0);
         }
         (pages.article, Some(got.url), mode)
     };

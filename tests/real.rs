@@ -169,3 +169,43 @@ fn real_nature_doi_reaches_the_article() {
     assert!(paper.authors.len() > 30);
     println!("DOI 跳转：{:?}", got.redirects);
 }
+
+/// 渲染（v0.5 Phase 5，不花钱）：只有脚本外壳的真实页渲染后有正文；挡程序的验证页不渲染。
+#[cfg(all(feature = "render", target_os = "macos"))]
+#[test]
+#[ignore]
+fn real_render_reads_script_pages() {
+    use engine_web::{ExtractOptions, fetch_article, webkit};
+    let opts = FetchOptions {
+        renderer: webkit(),
+        ..FetchOptions::default()
+    };
+    let cancel = Cancel::new();
+    for (url, want) in [
+        ("https://crates.io/crates/serde", "Serde is a framework"),
+        ("https://ess.sikt.no/", "European Social Survey"),
+    ] {
+        let got = fetch_article(url, &opts, &Ureq, &cancel, &ExtractOptions::default(), 1).unwrap();
+        let r = got.rendering.expect("要渲染");
+        assert!(r.failed.is_none(), "{url}：{:?}", r.failed);
+        assert!(
+            got.article.markdown.contains(want),
+            "{url}：{}",
+            got.article.markdown
+        );
+        println!("{url}：渲染后 {} 字", got.article.markdown.chars().count());
+    }
+    let got = fetch_article(
+        "https://pubmed.ncbi.nlm.nih.gov/34265844/",
+        &opts,
+        &Ureq,
+        &cancel,
+        &ExtractOptions::default(),
+        1,
+    )
+    .unwrap();
+    assert!(
+        got.article.bot_check.is_some() && got.rendering.is_none(),
+        "验证页不渲染"
+    );
+}

@@ -1,14 +1,18 @@
 //! 模拟服务（feature `fake`）：按网址回写好的回复，记下每个请求。测试和 App 的模拟模式用它，不连外网。
+//! 它也是模拟的渲染器（v0.5 Phase 5，名字叫「WebKit」）：`rendered` 写好渲染后的 HTML，放进 `FetchOptions::renderer`。
 //!
 //! ```ignore
-//! let fake = Fake::new()
+//! let fake = Arc::new(Fake::new()
 //!     .page("https://news.example.com/a", "text/html; charset=utf-8", "<p>…</p>")
 //!     .redirect("https://news.example.com/old", "/a")
 //!     .host("intranet.example.com", "10.0.0.5")
-//!     .reply(Method::Post, "https://api.tavily.com/search", Response::with(200, "application/json", r#"{"results":[]}"#));
+//!     .rendered("https://app.example.com/", "<article>…</article>")
+//!     .reply(Method::Post, "https://api.tavily.com/search", Response::with(200, "application/json", r#"{"results":[]}"#)));
+//! opts.renderer = Some(fake.clone());
 //! ```
 
 use crate::Error;
+use crate::render::{RenderJob, RenderedPage, Renderer};
 use crate::transport::{Method, Request, Response, Transport};
 use engine_core::Cancel;
 use std::collections::{HashMap, VecDeque};
@@ -51,6 +55,9 @@ pub struct Fake {
     routes: Mutex<HashMap<(Method, String), Replies>>,
     hosts: HashMap<String, Vec<IpAddr>>,
     seen: Mutex<Vec<Seen>>,
+    /// 渲染：网址 → 渲染后的页面（或错）。
+    renders: HashMap<String, Result<RenderedPage, Error>>,
+    rendered_urls: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -98,6 +105,65 @@ impl Fake {
     /// 到现在为止收到的请求。
     pub fn requests(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
+    }
+
+    /// 渲染这个网址得到这段 HTML（渲染完还在这个网址）。没写的网址渲染报 `RenderFailed`。
+    pub fn rendered(self, url: &str, html: &str) -> Self {
+        self.rendered_at(url, url, html)
+    }
+
+    /// 渲染这个网址时网页用脚本换到了 `end`。
+    pub fn rendered_at(mut self, url: &str, end: &str, html: &str) -> Self {
+        self.renders.insert(
+            url.to_string(),
+            Ok(RenderedPage {
+                url: end.to_string(),
+                html: html.to_string(),
+                truncated: false,
+            }),
+        );
+        self
+    }
+
+    /// 渲染这个网址出错。
+    pub fn render_fails(mut self, url: &str, error: Error) -> Self {
+        self.renders.insert(url.to_string(), Err(error));
+        self
+    }
+
+    /// 到现在为止渲染过的网址。
+    pub fn renders(&self) -> Vec<String> {
+        self.rendered_urls.lock().unwrap().clone()
+    }
+}
+
+impl Renderer for Fake {
+    fn name(&self) -> &str {
+        "WebKit"
+    }
+
+    fn render(&self, job: &RenderJob<'_>, cancel: &Cancel) -> Result<RenderedPage, Error> {
+        cancel.check().map_err(|_| Error::Cancelled)?;
+        let url = job.url.as_str().to_string();
+        self.rendered_urls.lock().unwrap().push(url.clone());
+        match self.renders.get(&url) {
+            Some(Ok(page)) => {
+                let mut page = page.clone();
+                if page.html.len() as u64 > job.max_bytes {
+                    let mut cut = job.max_bytes as usize;
+                    while !page.html.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    page.html.truncate(cut);
+                    page.truncated = true;
+                }
+                Ok(page)
+            }
+            Some(Err(e)) => Err(e.clone()),
+            None => Err(Error::RenderFailed {
+                why: "模拟的渲染器没有这一页。".into(),
+            }),
+        }
     }
 }
 

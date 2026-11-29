@@ -11,8 +11,9 @@
 //!   （[`Origin::Model`]）先看网站的 robots.txt；同一网站按可注册域名算（公共后缀表）；跳转里网站设的 cookie 只在这一次抓取里带。
 
 use crate::Error;
-use crate::cache::{How, PageCache, Want};
+use crate::cache::{How, PageCache, Variant, Want};
 use crate::cookies::Jar;
+use crate::render::{RenderMode, Renderer};
 use crate::robots::{Robots, Verdict};
 use crate::transport::{Request, Transport};
 use engine_core::Cancel;
@@ -74,6 +75,11 @@ pub struct FetchOptions {
     /// 网页正文太薄（要开 JavaScript、没读到正文）时再要一次网站给的 Markdown 版（v0.5，`docs/decisions/0011`）：
     /// `fetch_article` 和工具包照它做。默认要。
     pub markdown_rescue: bool,
+    /// 什么时候渲染（v0.5 Phase 5，`docs/decisions/0009`）：默认 [`RenderMode::Auto`]，网页太薄、网站也没给 Markdown 版时
+    /// 渲染；App 交了 `renderer` 才起作用。`fetch_article` 和工具包照它做，`fetch` 本身不渲染。
+    pub render: RenderMode,
+    /// 渲染器（App 持有）：Mac 上开了 feature `render` 用 [`crate::webkit`]。不给就不渲染。
+    pub renderer: Option<Arc<dyn Renderer>>,
 }
 
 /// 谁发起的这次取页（v0.5，`docs/decisions/0011`）：robots.txt 只管模型发起的（工具包里出现过的网址也是）。
@@ -171,6 +177,8 @@ impl Default for FetchOptions {
             rules: UrlRules::default(),
             markdown: false,
             markdown_rescue: true,
+            render: RenderMode::Auto,
+            renderer: None,
         }
     }
 }
@@ -189,6 +197,8 @@ impl fmt::Debug for FetchOptions {
             .field("rules", &self.rules)
             .field("markdown", &self.markdown)
             .field("markdown_rescue", &self.markdown_rescue)
+            .field("render", &self.render)
+            .field("renderer", &self.renderer.as_ref().map(|r| r.name()))
             .field(
                 "headers",
                 &self.headers.iter().map(|(n, _)| n).collect::<Vec<_>>(),
@@ -246,7 +256,7 @@ pub fn fetch(
             allow_private: opts.allow_private,
             follow_other_sites: opts.follow_other_sites,
             max_bytes,
-            markdown: opts.markdown,
+            variant: Variant::of(opts.markdown),
         };
         if let Some(hit) = cache.get(&start, &want) {
             return Ok(hit);
@@ -258,7 +268,7 @@ pub fn fetch(
             checked: !opts.allow_private,
             left_site,
             limit: max_bytes,
-            markdown: opts.markdown,
+            variant: Variant::of(opts.markdown),
         };
         cache.put(&start, &got, how);
     }
@@ -409,7 +419,7 @@ pub fn check_url(raw: &str) -> Result<Url, Error> {
 
 /// 主机能不能抓：名字是本机的拒；IP 是内网的拒；解析出来有一个内网地址就拒。交回要钉住的地址
 /// （走代理时不解析，交回空的，由代理去连）。
-fn check_host(
+pub(crate) fn check_host(
     url: &Url,
     proxied: bool,
     transport: &dyn Transport,
@@ -524,7 +534,7 @@ pub(crate) fn check_for_model(
 }
 
 /// 模型发起的取页先看 robots.txt（`docs/decisions/0011`）：存在 App 的缓存里（最多 24 小时），没给缓存就每次取。
-fn robots_check(
+pub(crate) fn robots_check(
     url: &Url,
     opts: &FetchOptions,
     transport: &dyn Transport,
@@ -589,6 +599,8 @@ fn load_robots(
         rules: opts.rules.clone(),
         markdown: false,
         markdown_rescue: false,
+        render: RenderMode::Off,
+        renderer: None,
     };
     Ok(match fetch_live(url, &ro, transport, cancel) {
         Ok((got, _)) => Robots::parse(&got.bytes, &product(&opts.user_agent)),

@@ -58,8 +58,8 @@ pub(crate) struct Want {
     pub allow_private: bool,
     pub follow_other_sites: bool,
     pub max_bytes: u64,
-    /// 要的是 Markdown 版（和网页分开存）。
-    pub markdown: bool,
+    /// 要的是哪一格（网页、Markdown 版、渲染过的，分开存）。
+    pub variant: Variant,
 }
 
 /// 存进去的那一次抓取是怎么抓的。
@@ -67,8 +67,24 @@ pub(crate) struct How {
     pub checked: bool,
     pub left_site: bool,
     pub limit: u64,
-    /// 要的是 Markdown 版。
-    pub markdown: bool,
+    pub variant: Variant,
+}
+
+/// 同一个网址分开存的几格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Variant {
+    /// 网页原件（默认）。
+    Page,
+    /// 要 Markdown 版时网站回的（v0.5 Phase 4）。
+    Markdown,
+    /// 渲染后的 HTML（v0.5 Phase 5）。
+    Rendered,
+}
+
+impl Variant {
+    pub(crate) fn of(markdown: bool) -> Self {
+        if markdown { Self::Markdown } else { Self::Page }
+    }
 }
 
 impl PageCache {
@@ -148,11 +164,12 @@ impl PageCache {
         *self.lock() = Inner::default();
     }
 
-    /// 扔掉这个网址那一页（连同指它的别的网址，和它的 Markdown 版）。
+    /// 扔掉这个网址那一页（连同指它的别的网址，和它的 Markdown 版、渲染过的）。
     pub fn forget(&self, url: &str) {
         if let Some(key) = key_of_str(url) {
             let mut inner = self.lock();
-            for k in [variant(key.clone(), true), key] {
+            for v in [Variant::Markdown, Variant::Rendered, Variant::Page] {
+                let k = variant(key.clone(), v);
                 if let Some(id) = inner.keys.get(&k).copied() {
                     inner.remove(id);
                 }
@@ -169,7 +186,7 @@ impl PageCache {
         if !self.pages {
             return None;
         }
-        let key = variant(key_of(url), want.markdown);
+        let key = variant(key_of(url), want.variant);
         let mut inner = self.lock();
         let id = *inner.keys.get(&key)?;
         let slot = inner.slots.get(&id)?;
@@ -203,9 +220,9 @@ impl PageCache {
         if !self.pages {
             return;
         }
-        let mut keys = vec![variant(key_of(requested), how.markdown)];
+        let mut keys = vec![variant(key_of(requested), how.variant)];
         if let Some(last) = key_of_str(&fetched.url)
-            .map(|k| variant(k, how.markdown))
+            .map(|k| variant(k, how.variant))
             .filter(|k| !keys.contains(k))
         {
             keys.push(last);
@@ -303,12 +320,12 @@ fn key_of(url: &Url) -> String {
     u.into()
 }
 
-/// Markdown 版另存一格：键前面加「markdown 」（网址里不会有空格）。
-fn variant(key: String, markdown: bool) -> String {
-    if markdown {
-        format!("markdown {key}")
-    } else {
-        key
+/// Markdown 版、渲染过的另存一格：键前面加「markdown 」「rendered 」（网址里不会有空格）。
+fn variant(key: String, variant: Variant) -> String {
+    match variant {
+        Variant::Page => key,
+        Variant::Markdown => format!("markdown {key}"),
+        Variant::Rendered => format!("rendered {key}"),
     }
 }
 
@@ -373,7 +390,7 @@ mod tests {
             checked: true,
             left_site: false,
             limit: 1 << 20,
-            markdown: false,
+            variant: Variant::Page,
         }
     }
 
@@ -381,7 +398,7 @@ mod tests {
         allow_private: false,
         follow_other_sites: false,
         max_bytes: 1 << 20,
-        markdown: false,
+        variant: Variant::Page,
     };
 
     #[test]
@@ -394,20 +411,38 @@ mod tests {
             how(),
         );
         let md = How {
-            markdown: true,
+            variant: Variant::Markdown,
             ..how()
         };
         cache.put(&url, &page("https://docs.example.org/a", "# md"), md);
         assert_eq!(cache.get(&url, &WANT).unwrap().bytes, b"<p>html</p>");
         let want_md = Want {
-            markdown: true,
+            variant: Variant::Markdown,
             ..WANT
         };
         assert_eq!(cache.get(&url, &want_md).unwrap().bytes, b"# md");
+        let rendered = How {
+            variant: Variant::Rendered,
+            ..how()
+        };
+        cache.put(
+            &url,
+            &page("https://docs.example.org/a", "<p>rendered</p>"),
+            rendered,
+        );
+        let want_rendered = Want {
+            variant: Variant::Rendered,
+            ..WANT
+        };
+        assert_eq!(
+            cache.get(&url, &want_rendered).unwrap().bytes,
+            b"<p>rendered</p>"
+        );
+        assert_eq!(cache.get(&url, &WANT).unwrap().bytes, b"<p>html</p>");
         cache.forget("https://docs.example.org/a");
         assert!(
-            cache.get(&url, &want_md).is_none(),
-            "forget 连 Markdown 版一起扔"
+            cache.get(&url, &want_md).is_none() && cache.get(&url, &want_rendered).is_none(),
+            "forget 连 Markdown 版、渲染过的一起扔"
         );
         cache.put_robots(
             "https://docs.example.org",
