@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.4.0 已发**（tag `v0.4.0`，2026-11-28）：取正文、抓取、Tavily 搜索，站点规则、文中的图、多页合并、认出验证页，六个工具。下一版还没排：候选和三家 App 的需求见 `docs/web-capabilities.md`「之后怎么开发」，由站主定做什么、先做什么。原 v0.4.0 接 Peck 和 v0.5.0 对调（2026-11-28 站主定：Peck 还在开发）。
+现在：**v0.4.0 已发**（tag `v0.4.0`，2026-11-28）：取正文、抓取、Tavily 搜索，站点规则、文中的图、多页合并、认出验证页，六个工具。**下一版 v0.5.0 的计划写好了**（下面「v0.5.0」，站主 2026-11-29 照 `docs/web-capabilities.md` 定的范围和顺序），站主看过再做。之后依次接 Pith（并进 Pith 1.3.0）、Pomelo、Peck。
 
 分工见 `CLAUDE.md`「二」和 `docs/decisions/0001`：云端 Claude 做标「云端」的 Phase（在 `cloud/v<主>.<次>` 分支上），本机做标「本机」的；本机 Claude 审核、合并、commit、打 tag。
 
@@ -12,12 +12,108 @@
 | v0.2.0 | **取正文**：字节 → Markdown 正文（表格、链接、代码块不丢）、标题作者日期站名、编码识别、类型判断、「可能要开 JavaScript」提示、`article` / `full` 两种模式；`web_extract`、`web_find`；工具包和命令行 | 云端为主 | **已发**（2026-11-27） |
 | v0.3.0 | **抓取和搜索**：`web_fetch`（跳转、超时、大小上限、内网检查、解压 gzip / br）；Tavily 的搜索、取页、爬站、站内地图（`web_search`、`web_crawl`、`web_map`）；报价和 `Usage`；模拟服务 | 本机（站主 2026-11-27 定） | **已发**（2026-11-27） |
 | v0.4.0 | **站点规则、图、多页**：文献页（arXiv、期刊、工作论文和智库）、维基百科、GitHub 的 README、issue 和 PR、微信公众号文章；文章里的图；多页文章自动合并（原 v0.5）；认出挡程序的验证页；表格整理 | 本机（站主 2026-11-28 定） | **已发**（2026-11-28） |
-| v0.5.0 | 接 Peck：`harness/tools/web.rs` 的抓取和取正文、`gateway/search.rs` 的 Tavily（原 v0.4） | 本机（Peck 仓库） | 大纲 |
-| v0.6.0 | 接 Pomelo：`youzi/files.rs::fetch_page`、`youzi/office.rs::web_article`、`youzi/skills/web.rs`、`pub2md/search.rs` | 本机（Pomelo 仓库） | 大纲 |
-| v0.7.0 | 接 Pith：`research/download.rs` 的抓取、`research/content.rs` 的网页取字、`research/tavily.rs` | 本机（Pith 仓库） | 大纲 |
+| v0.5.0 | **缓存、挑段落、网址的规矩、渲染**：App 持有的缓存、段落的稳定编号、按问题挑段落、一次取几个网址；只取对话里出现过的网址、允许 / 禁止名单、robots.txt；跳转时临时收 cookie、先要 Markdown；离屏 WebKit 渲染脚本页（从 Peck 搬）、App 交的后备 | 本机（站主 2026-11-29 定） | 计划（等站主看） |
+| v0.6.0 | 接 Pith（并进 Pith 1.3.0「一个网址进知识库」）：`research/download.rs`、`research/content.rs` 的网页部分、`research/tavily.rs`、`web/mod.rs` 的取页（原 v0.7） | 本机（Pith 仓库） | 大纲 |
+| v0.7.0 | 接 Pomelo：`youzi/files.rs::fetch_page`、`youzi/office.rs::web_article`、`youzi/skills/web.rs`、`pub2md/search.rs` 的 Tavily（原 v0.6） | 本机（Pomelo 仓库） | 大纲 |
+| v0.8.0 | 接 Peck：`harness/tools/web.rs` 的抓取和取正文、`web_render.js` 和 `tools/socks.rs`、`gateway/search.rs` 的 Tavily（原 v0.5） | 本机（Peck 仓库） | 大纲 |
 | v1.0.0 | 完成体：冻结接口和工具清单，三家钉 v1.0.0，全量回归 | 本机 | 大纲 |
 
-每一版都是「新增功能」：分 Phase，只在最后一个 Phase 收尾时打 tag。App 接入是 App 自己的一个版本，程度到时问站主；同一个 App 一次只接一个引擎。
+每一版都是「新增功能」：分 Phase，只在最后一个 Phase 收尾时打 tag。App 接入是 App 自己的一个版本，程度到时问站主；同一个 App 一次只接一个引擎。接入的顺序 2026-11-29 站主定：先做引擎这一版，再 Pith → Pomelo → Peck（原来是 Peck → Pomelo → Pith）。
+
+## v0.5.0 缓存、挑段落、网址的规矩、渲染（计划，本机）
+
+依据 `docs/web-capabilities.md`（别家 Harness 和三家 App 的对比）。全部在本机做；不花钱：缓存、robots.txt、渲染都在本机，Tavily 只用模拟服务测。
+
+**范围**（站主 2026-11-29 定）：
+
+| 类 | 做什么 | 模型、App 拿到什么 |
+| --- | --- | --- |
+| 缓存 | App 持有的 `PageCache`（和 `HostPacer` 一样由 App 建、交给引擎）：按网址存原件的字节、响应头、取的时间；时长、条数、总大小由 App 定（默认 15 分钟）；渲染过的另存一份；robots.txt 也存这里 | `offset` 接着读、多页接着读、`web_find` 跟在 `web_fetch` 后面都不重抓；`web_fetch` 加 `fresh: true` 绕过；结果写明「N 分钟前取的」。修掉「已知局限」里「`offset` 接着取会重抓」那条 |
+| 段落的稳定编号 | 用 engine-core v0.5.0 的函数（engine-txt v0.3.3 提的那个，`engine-txt/docs/decisions/0010`）：每段一个按内容算的 8 位短编号，同一篇里一样的段加 `-2`、`-3`；网页和文件用同一套，同一段在两边编号一样 | `Block` 加编号字段（和 engine-txt 同名，暂名 `key`），结构化数据里带、不插进正文；网页改版、重抓后没改的段编号不变，Pith 的引用 `[W12]` 记它，重抓后还对得上 |
+| 按问题挑段落 | `web_fetch`、`web_extract` 加 `focus`（一句话）：本机按词给各段打分（BM25，中文两字一组），不调模型、免费 | 只交最相关的几段（默认 8 段，照原文顺序），每段带位置和前后各一段；开头写明挑了几段、一共几段、去掉 `focus` 就是全文 |
+| 一次取几个网址 | `web_fetch` 加 `urls`（2–10 个，和 `url` 二选一） | 照顺序一页一节；`max_chars` 按页分，前面用不完的给后面（学 Gemini）；哪一页取不到写在那一节，整次不算失败 |
+| 只取出现过的网址（防外泄） | App 持有、一个对话一份的 `SeenUrls`：App 放用户发的网址，引擎自动放它交回的网址（搜索结果、取回的网页里的链接、下一页、图、GitHub 的接口网址） | 模型发起的取页（`web_fetch`、只给网址的 `web_find`、`web_crawl`、`web_map`，`via: tavily` 也算）网址不在里面就不取，报 `url_not_seen`：先用 `web_search` 搜到它，或请用户贴给你（学 Claude API）。App 不给 `SeenUrls` 就不查 |
+| 允许 / 禁止名单 | `FetchOptions` 加域名（含子域名）和网址前缀的允许、禁止；禁止优先，允许名单不空就只取名单里的 | 报 `url_blocked`，写明是哪一条 |
+| robots.txt | 模型发起的取页、多页接着抓，先看网站的 robots.txt（照 RFC 9309，认 App 的名字和 `*`，存进缓存）；用户给的网址（App 标「用户」，比如贴一个网址进知识库）照取 | 不让取的报 `robots_disallowed`，写明哪一条规则，请用户自己打开或贴进来 |
+| 跳转时临时收 cookie | 同一主域名的子站之间也跟跳转（按公共后缀表，`idp.nature.com` → `www.nature.com`）；一次抓取里网站设的 cookie 带给下一跳，抓完就丢，不存、不带给别的网站 | Nature 这类文献页不再停在第一跳。修掉「已知局限」里 Nature 那条 |
+| 先要 Markdown | 网址认不出站点规则的，请求头先要 Markdown（`Accept: text/markdown, text/html;q=0.9`，学 Peck）；网站给了就直接切段，标题、日期从 front matter 读 | `Article` 写明正文是网站给的 Markdown。Phase 4 拿给 Markdown 的站和取 HTML 的结果逐页比：丢作者日期、文献信息的多，就改成默认不要、App 能开 |
+| WebKit 渲染 | 从 Peck 搬（`decisions/0009` 要写）：离屏 WKWebView（`web_render.js`，`osascript` 子进程），每次新的、不留数据的存储，不带站主的 cookie 和登录；连接都走引擎自己的 SOCKS5 代理（只听 127.0.0.1，地址照抓取的规矩查、钉 IP，名单也照用）；内容规则拦网址里写明的本机和内网地址；关 WebRTC；子进程不能开别的 App、发 Apple Events、碰钥匙串；等网络和页面安静 750 ms、最多 5 s，整次最多 30 s；取消就杀子进程。Mac 专属，feature `render` | `needs_js` 的页自动渲染（App 能关），`web_fetch` 加 `render: true` 主动要；渲染完照同一条路取正文，站点规则照用；结果写明「用 WebKit 渲染过」。认出验证页的不拿渲染再试（不绕网站的防护） |
+| 后备 | `via: auto` 的顺序：本机 → 渲染 → Tavily → App 交进来的后备（Pith 交 Claude 的 `web_fetch`） | 结果写明是谁取的 |
+| 小修 | arXiv 网页版论文的公式写了两遍（MathML 的字加 TeX，只留 TeX）；有文献信息时，作者那一行用文献里的作者（Nature 现在是 meta 里的「Hassabis, Demis」） | — |
+
+**做法**：
+
+- **先定工具**（Agent First）：`web_fetch` 加 `focus`、`fresh`、`urls`、`render`，`web_extract` 加 `focus`；新的出错 `url_not_seen`、`url_blocked`、`robots_disallowed`、`render_failed`；结果的新字段（段落编号、`cached_at`、`rendered`、`via`）。清单和例子先写、先审，再写实现。
+- **App 持有、交给引擎**：`PageCache`、`SeenUrls` 和 `HostPacer` 一样，工具包的上下文 `Web` 多两个字段；不给就是 v0.4 的行为。调用分「用户」「模型」两种来源（`Origin`）：工具包里的调用都算模型，App 直接调 Rust 接口默认算用户；`SeenUrls`、robots.txt 只管模型发起的，名单两种都管。
+- **分工改了**（站主 2026-11-29 定）：WebKit 渲染从「归 App」改归引擎；`CLAUDE.md`「六」的边界加一条例外：只在离屏 WebKit 里跑网页自己的脚本、为了让字显示出来，不点、不填、不登录，结果照样是资料。缓存的时长、存不存快照还归 App，引擎只给类型。`decisions/0001` 那一行指到新决定。
+- **改了已有行为的两处**：同一主域名的子站也跟跳转、先要 Markdown。现在还没有 App 用 engine-web，写进 `CHANGELOG.md` 就行。
+- **依赖**：公共后缀表、robots.txt 的解析（小的就自己写），Phase 1 定，登记 `THIRD_PARTY.md`。段落编号不自己算，钉 engine-core v0.5.0；Phase 2 时它还没发，就先做缓存，编号等它发了再接（不在两边各写一套）。
+- **真实页**照 v0.4 的做法：改之前存底，改完逐页比。不开新功能时（不给 `focus`、`SeenUrls`，不渲染），没用上规则的页正文一字不变；先要 Markdown 变了来源的页另外逐页看。
+
+**不做**（站主 2026-11-29 定）：别家搜索（DeepSeek、Brave、Exa）不进引擎，DeepSeek 留在 Peck、Pomelo；能点、能填、能登录的浏览器不做（选的是离屏渲染）。
+
+| Phase | 做什么 | 验收 | 状态 |
+| --- | --- | --- | --- |
+| 1 底子与决定 | 工具清单的新参数、出错和例子（先审）；`decisions/0009`（渲染进引擎）、`0010`（缓存、段落编号、挑段落、一次几个网址）、`0011`（网址的规矩：出现过的、名单、robots.txt、临时 cookie、先要 Markdown）；`design.md`、`CLAUDE.md` 的分工和边界；依赖定下来 | 清单过 engine-core 的校验；例子写成测试（先 `#[ignore]`） | 未开始 |
+| 2 缓存和段落编号 | `PageCache`；`offset`、`max_pages`、`web_find` 用上；`fresh`；钉 engine-core v0.5.0，`Block` 加编号 | 模拟服务数请求次数：接着读不再发请求；重抓改了一段的网页，别的段编号不变 | 未开始 |
+| 3 挑段落、一次几个网址 | `focus`（BM25，中文两字一组，前后各一段）；`urls` | 合成样本和真实页：问一句，挑出的几段里有答案的那段；几个网址里有取不到的，照样交回别的 | 未开始 |
+| 4 网址的规矩 | `SeenUrls`、`Origin`、允许 / 禁止名单、robots.txt；同一主域名的跳转和临时 cookie；先要 Markdown | 模拟服务：没出现过的不取、名单、robots.txt 的各种写法、cookie 只在一次抓取里；现网：Nature 的 DOI 跳到文章页；给 Markdown 的几个站和取 HTML 的逐页比，定默认要不要 | 未开始 |
+| 5 WebKit 渲染、后备 | 从 Peck 搬渲染（`web_render.js`、SOCKS5 代理、内容规则、沙盒、取消）；`needs_js` 自动渲染、`render: true`；`via: auto` 的顺序和 App 交的后备 | 本机：几页只有脚本外壳的真实页渲染后有正文；渲染里连不到本机和内网（解析到本机的域名、图片和脚本这类子资源、WebRTC）；取消能杀子进程；验证页不拿渲染再试 | 未开始 |
+| 6 小修、真实核对与收尾 | 公式写两遍、作者那一行；三批真实页和合成样本逐页比；文档（design、toolkit、CHANGELOG、README、工具清单）；`./scripts/check.sh` 三种配置（加 `render`）都过；打 tag | 发 v0.5.0 | 未开始 |
+
+## 接三家 App（v0.6–v0.8，大纲）
+
+接入在 App 的仓库里做，守它自己的 `CLAUDE.md`；程度、Phase 计划到时在 App 那边写、问站主。这里写和引擎有关的：换掉什么、App 那边一起改什么、验收看什么。引擎为接入补的改动跟着当期版本发。
+
+### v0.6.0 接 Pith（并进 Pith 1.3.0「进知识库的路」）
+
+Pith 1.2.0（接 engine-pdf）做完才开；和 engine-txt v0.4.0 并进同一版（站主 2026-11-29 定，`engine-txt/docs/decisions/0010`），两边的段落编号是同一套。
+
+- **换掉**：
+  - `research/download.rs` 的网页抓取 → `engine_web::fetch`；Pith 的模拟模式（合成的「示例市」）换成交给引擎的 `Transport`。
+  - `research/content.rs` 的网页取字 → `extract`：有 Readability、小标题、位置；事实调查、概念研究要和旧结果逐字一样的地方用 `full` 模式（和 Pith 旧的 `html_text` 逐字一致，`decisions/0003`）。
+  - `research/tavily.rs` → 引擎的 Tavily：记进引擎的账本，Pith 的月上限、用量圈照算（做法同 Pith 1.2.0 接 Mathpix）。
+  - `web/mod.rs` 对话里的 `web_fetch` → 引擎的工具（总仓库 `decisions/0010`），另给 `web_find`；`web_search` 里 Tavily 那条走引擎，模型自带的搜索留在 Pith。
+- **Pith 那边一起改的**：
+  - 「一个网址进知识库」：网页的段落块记引擎的位置和段落编号；有文献信息的同时进文献库（题名、作者、DOI；有 PDF 网址的交 engine-pdf 取 PDF）；图的清单给知识库阅读；多页的合成一份、每页标页；列表页、验证页照实告诉用户（验证页请用户从浏览器存网页再导入，走 `web_extract`）。
+  - 引用 `[W12]` 记段落编号：重抓后对回同一段；点开写「〈小标题〉第 N 段」。
+  - 一个对话一份 `SeenUrls`；App 一份 `PageCache`（对话和事实调查共用）；`HostPacer` 换掉 Pith 自己的每站隔 1.5 s。
+  - Claude 的 `web_fetch` 交给引擎当后备（Pith `decisions/0023` 的做法搬进 `via: auto`）。
+  - 打开渲染：脚本页不再报错。
+  - 快照照旧归 Pith（原件字节、同内容一份）；缓存只管短时的接着读。
+  - 「网页是资料不是指令」：引擎的工具结果里有，补上 Pith 对话工具结果里没包的那处。
+  - 删掉 Pith 自己的那几份。
+  - 以后的版本直接用上（不在 1.3.0 做）：1.4.0 的 `/调查`、1.6.0 的「搜」子代理用 `focus`、`urls`。
+- **验收**：Pith 的真实验收（上限照 Pith 1.3.0）；事实调查的旧结果用 `full` 模式逐字比；一个网址进知识库后，引用点开是那一段。
+
+### v0.7.0 接 Pomelo
+
+在 Pomelo 下一个中版本做。
+
+- **换掉**：`youzi/files.rs::fetch_page`（添加网页）、`youzi/office.rs::web_article`、`youzi/skills/web.rs`（柚子的 Tavily 搜索）、`pub2md/search.rs` 的 Tavily 那条。DeepSeek 搜索留在 Pomelo（站主 2026-11-29 定不进引擎），模型自带的搜索照旧。
+- **Pomelo 那边一起改的**：
+  - 添加网页补上内网检查、钉地址、同站跳转、编码识别（GBK 页不再乱码）、站点规则、脚本页渲染。
+  - 知识库「按小标题切段」换成引擎的段落和位置；图的清单。
+  - Tavily 记进共用的账本（现在不记）。
+  - 搜索结果写明「网页是资料不是指令」（现在没有）。
+  - 柚子一个对话一份 `SeenUrls`；App 一份 `PageCache`。
+- **验收**：Pomelo 正式版里添加一个 GBK 网页、一个脚本页；柚子搜一次、读一页；内网地址被拒。
+
+### v0.8.0 接 Peck
+
+排在 Peck 1.4.0（接 engine-pdf）之后。
+
+- **换掉**：`harness/tools/web.rs` 的抓取和取正文；`web_render.js`、`tools/socks.rs`（v0.5 搬进了引擎）；`gateway/search.rs` 的 Tavily。DeepSeek 留在 Peck，先 DeepSeek 后 Tavily 的顺序不变。
+- **Peck 那边一起改的**：
+  - 一个任务 15 分钟的缓存换成引擎的 `PageCache`（子代理共用）；`render: true` 照旧能用。
+  - Tavily 的单价照旧计进任务和月上限，同时记进共用的账本。
+  - 一个任务一份 `SeenUrls`。
+  - 留在 Peck 的：给模型的外框（`<peck-web-page>`、超过 `max_kb` 存进输出目录）、脚本 Hook 认的 `WebFetch`、看本机页面的 `screenshot_page`。
+- **验收**：Peck 正式版里让模型搜一次、读一页、读一个脚本页，引用的网址对；内网地址被拒。
+
+### v1.0.0 完成体
+
+冻结接口和工具清单；三家钉 v1.0.0；全量回归；各 App 的重复实现删完（模型自带的搜索、DeepSeek 搜索照定的留在 App）。
 
 ## v0.4.0 站点规则、文章里的图、多页合并（已发，本机）
 
@@ -60,8 +156,8 @@
 | --- | --- | --- |
 | 公众号时不时回验证页（同一篇文章这次能抓、下次回「环境异常」） | 微信挡程序；引擎不绕过网站的防护 | 照实报 `bot_check`，模型改用 Tavily 或请用户在浏览器里打开 |
 | 知网、万方、维普、PubMed 的文献页 | 程序拿不到真实页（证书、验证码、脚本外壳、cookie 验证，`decisions/0008`） | 站主从浏览器存下来，或 App 渲染后交给 `web_extract`；PubMed 的文献走 PMC |
-| Nature 这类先跳到别的子域名设 cookie 的，默认停在第一跳 | 同站只认「只差 `www.`」，引擎不存 cookie（归 App） | 用户自己给的网址 App 放开 `follow_other_sites`；模型调用时换 `via: tavily` |
-| 合了几页时用 `offset` 接着取会重抓几页 | 引擎不缓存（归 App） | App 按网址缓存；以后可以加 App 持有的缓存（「以后」） |
+| Nature 这类先跳到别的子域名设 cookie 的，默认停在第一跳 | 同站只认「只差 `www.`」，引擎不存 cookie（归 App） | 用户自己给的网址 App 放开 `follow_other_sites`；模型调用时换 `via: tavily`。v0.5.0 修（跳转时临时收 cookie） |
+| 合了几页时用 `offset` 接着取会重抓几页 | 引擎不缓存（归 App） | v0.5.0 修（App 持有的 `PageCache`） |
 | Tavily 取页没有标题、代码块被拍成一行；站内地图在有的站上很浅 | Tavily 交回的就是这样（取页只有网址和正文） | 要标题、要代码就本机抓 |
 | 门户页退回整个 `<body>` 后，`<div>` 写的导航还在 | 门户页不是文章，Readability 抽不出正文，通用的办法分不清导航和内容 | 门户页本来不该当文章读；要内容就读它链到的文章 |
 | `full` 模式把页面外框的 `<h*>` 当小标题 | `full` 是全部文字，和 Pith 旧的 `html_text` 逐字一致（`decisions/0003`） | 要正文用 `article` 模式 |
@@ -72,7 +168,8 @@
 
 ## 以后（没排版本）
 
-- 引擎的候选（缓存、按问题挑段落、段落的稳定编号、网址规则和 robots.txt、DeepSeek 搜索、后备和渲染的接口、arXiv 网页版公式写两遍、一次取几个网址）和三家 App 接入的建议：见 `docs/web-capabilities.md`「之后怎么开发」。站主定做哪几样、排哪一版。
+- `docs/web-capabilities.md` 里的候选 2026-11-29 都排进了 v0.5.0，或站主定了不做（见 v0.5.0「不做」）。
+- 只取出现过的网址防不了模型把资料写进搜索词（Claude API 也一样）；以后要防再说。
 - 知网、万方、维普的文献页，PubMed：程序拿不到真实页（`decisions/0008`）。能拿到真实页时再做：站主从浏览器存，或 App（Peck 的 WebKit）渲染后交给 `web_extract`。
 
 ## v0.3.0 抓取和搜索（已发，本机）
@@ -99,9 +196,9 @@
 
 | App | 接哪一版 | 状态 |
 | --- | --- | --- |
-| Peck | v0.5.0 | 没开始（Peck 还在开发，2026-11-28） |
-| Pomelo | v0.6.0 | 没开始 |
-| Pith | v0.7.0 | 没开始 |
+| Pith | v0.6.0（Pith 1.3.0） | 没开始（等 Pith 1.2.0 做完） |
+| Pomelo | v0.7.0 | 没开始 |
+| Peck | v0.8.0 | 没开始（排在 Peck 1.4.0 接 engine-pdf 之后） |
 
 ## 用户验收清单
 
@@ -110,4 +207,4 @@
 - [ ] v0.2.0：把几份常看的网页存下来（浏览器的「存储为…」，格式选网页源码，不要网页归档），在本仓库目录的终端里跑 `cargo run -q --bin engine-web -- call web_extract '{"file":"<路径>","url":"<网址>"}'`，看正文对不对、有没有把导航和广告当正文；再把 `web_extract` 换成 `web_find`、加 `"query":"<文章里的一句话>"`，看找到的段落对不对。本机已核对过的 63 页的结果在 `local/out/`（每页一个 `.article.md`），也可以直接翻。
 - [ ] v0.3.0：在本仓库目录跑 `cargo run -q --bin engine-web -- call web_fetch '{"url":"<常看的网页>"}'`，看正文对不对；再跑 `ENGINE_KEY_TAVILY="$(cat ~/Documents/Dataset/Pomelo/key/tavily)" cargo run -q --bin engine-web -- call web_search '{"query":"<一个问题>"}' --yes`，看结果和 `usage` 里的花费；爬站 `web_crawl` 不加 `--yes` 应当只报价。
 - [ ] v0.4.0：在本仓库目录跑 `cargo run -q --bin engine-web -- call web_fetch '{"url":"https://arxiv.org/abs/1706.03762"}'`，看开头「文献：」几行（作者、出处、编号、PDF）和正文（摘要、Comments 那几项、提交记录）对不对；再换一篇你常看的期刊文章（Nature、PLOS、AEA 这类）看「文献」几行和正文开头有没有菜单、指标这类杂项。再看 Phase 3、4 的：`call web_fetch '{"url":"https://en.wikipedia.org/wiki/World_Bank"}'` 看信息框是不是两列的表、角标和参考文献对不对得上；`'{"url":"https://github.com/BurntSushi/ripgrep/issues/176"}'` 看每条回复的作者时间、中间缺的那一行，`'{"url":"https://github.com/rust-lang/rfcs/pull/2457"}'` 看 PR 的合并人、代码评审的回复写了哪个文件、中间缺 697 条那一行；`'{"url":"https://arxiv.org/html/1706.03762v7"}'` 看表 1、表 2 是不是成了表；`'{"url":"https://www.computerbase.de/artikel/gaming/anno-117-erwachen-des-deltas-benchmark-test.100089/"}'` 看是不是合成了 4 页、结果末尾「文中的图」的网址能不能打开；`'{"url":"https://pubmed.ncbi.nlm.nih.gov/34265844/"}'` 应当报 `bot_check`；再找一篇公众号文章试（有时会报 `bot_check`，那是微信回了验证页）。
-- [ ] v0.5.0：Peck 正式版里让模型搜一次、读一页，引用的网址对；内网地址被拒。
+- [ ] v0.8.0：Peck 正式版里让模型搜一次、读一页，引用的网址对；内网地址被拒。

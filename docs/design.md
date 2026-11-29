@@ -175,9 +175,9 @@ pub struct Loc { pub heading_path: Vec<String>, pub paragraph: u32, pub kind: Bl
 
 | App | 搬过来的 | 留在 App 的 | 核对 |
 | --- | --- | --- | --- |
-| Peck（v0.5） | `web.rs` 的 `check_url`、`check_host`、`is_public`、`same_site`、`read_body`、`decode`、`page_of`、`html_to_markdown`、`tidy_markdown`；`search.rs` 的 Tavily 请求和错误 | 一个任务内的缓存、WebKit 渲染、存输出目录、给模型截 32 KB 的写法、原生搜索的路由、DeepSeek 搜索 | 合成样本上，旧 `html_to_markdown` 和引擎的 `article` 模式逐字一致（Peck 现有的测试搬进本仓库）；内网、跳转、类型的测试照搬 |
-| Pomelo（v0.6） | `files.rs::fetch_page`、`office.rs::web_article`、`skills/web.rs` 的 Tavily、`pub2md/search.rs` 里 Tavily 那条路 | 模拟网页、插件库的开关、Pub2MD 的术语查找流程、钥匙串 | 合成样本上正文一致；行为变化（多了内网检查、编码识别）在 Pomelo 的计划里写明 |
-| Pith（v0.7） | `download.rs` 的抓取部分、`content.rs` 的 `sniff`、`decode`、`html_text`（作 `full` 模式）、`tavily.rs` | 存快照、月上限检查（用引擎的报价）、Claude 网页抓取的后备、PDF 和表格等别的类型、`web_blocks` 切块存库 | `full` 模式在 Pith 的合成来源上和旧 `html_text` 逐字一致（`content.rs` 现有的测试搬进本仓库）；编码测试照搬 |
+| Peck（v0.8） | `web.rs` 的 `check_url`、`check_host`、`is_public`、`same_site`、`read_body`、`decode`、`page_of`、`html_to_markdown`、`tidy_markdown`；`search.rs` 的 Tavily 请求和错误 | 一个任务内的缓存、WebKit 渲染、存输出目录、给模型截 32 KB 的写法、原生搜索的路由、DeepSeek 搜索 | 合成样本上，旧 `html_to_markdown` 和引擎的 `article` 模式逐字一致（Peck 现有的测试搬进本仓库）；内网、跳转、类型的测试照搬 |
+| Pomelo（v0.7） | `files.rs::fetch_page`、`office.rs::web_article`、`skills/web.rs` 的 Tavily、`pub2md/search.rs` 里 Tavily 那条路 | 模拟网页、插件库的开关、Pub2MD 的术语查找流程、钥匙串 | 合成样本上正文一致；行为变化（多了内网检查、编码识别）在 Pomelo 的计划里写明 |
+| Pith（v0.6） | `download.rs` 的抓取部分、`content.rs` 的 `sniff`、`decode`、`html_text`（作 `full` 模式）、`tavily.rs` | 存快照、月上限检查（用引擎的报价）、Claude 网页抓取的后备、PDF 和表格等别的类型、`web_blocks` 切块存库 | `full` 模式在 Pith 的合成来源上和旧 `html_text` 逐字一致（`content.rs` 现有的测试搬进本仓库）；编码测试照搬 |
 
 ## 8. 样本和真实网页
 
@@ -192,7 +192,8 @@ pub struct Loc { pub heading_path: Vec<String>, pub paragraph: u32, pub kind: Bl
 | v0.2 | 骨架、合成样本、取正文、元数据、编码和类型、Peck 和 Pith 测试的搬运；工具包和 find（等 engine-core v0.2.0） | 审核、合并；真实网页批量核对；发版 |
 | v0.3 | 站主定全部在本机做 | 抓取、Tavily 四个接口、报价、`Fake`、真跑 Tavily（$1 内）、真实网页抓取核对、发版 |
 | v0.4 | 站主定全部在本机做（2026-11-28） | 站点规则、文章里的图、多页合并，合成页和真实页核对，发版 |
-| v0.5、v0.6、v0.7 | 引擎这边要补的小改动 | 接进 Peck、Pomelo、Pith（在 App 仓库里） |
+| v0.5 | 站主定全部在本机做（2026-11-29） | 缓存、挑段落、网址的规矩、WebKit 渲染，合成页和真实页核对，发版（计划在 `ROADMAP.md`） |
+| v0.6、v0.7、v0.8 | 引擎这边要补的小改动 | 接进 Pith、Pomelo、Peck（在 App 仓库里） |
 
 云端做完在分支里更新 `HANDOFF.md`，写清哪些没在 Mac 上验。
 

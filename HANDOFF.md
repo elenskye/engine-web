@@ -1,6 +1,6 @@
 # HANDOFF
 
-更新：2026-11-28 · **v0.4.0 已发**（tag `v0.4.0`，没推）· 本机 Claude Code
+更新：2026-11-29 · **v0.5.0 计划写好了，等站主看**（v0.4.0 已发，tag `v0.4.0`）· 本机 Claude Code
 
 > 准则（2026-11-28）：花钱的规矩、清理、引擎带的大文件写在 `CLAUDE.md`「三」「五」（总仓库 `decisions/0011`、`0012`、`0013`）。
 
@@ -8,65 +8,38 @@
 
 v0.4.0 发了：取正文、抓取、Tavily 搜索之外，加了站点规则（arXiv、PLOS、AEA、Nature、维基百科、GitHub、公众号）、文献信息、文中的图、多页合并、认出验证页、表格整理。接口变化在 `CHANGELOG.md`「v0.4.0」，修不了的在 `ROADMAP.md`「已知局限」。
 
-下一版还没排。候选和三家 App 的需求在 `docs/web-capabilities.md`（这一轮写的对比汇报）。
+下一版 v0.5.0 的计划在 `ROADMAP.md`「v0.5.0」，接三家 App 的大纲在「接三家 App」。站主看过、说开工再做。
 
-## 这一轮（本机：v0.4.0 Phase 5 收尾）
+## 这一轮（本机：只改计划，没写代码）
 
-**旧网址重抓**
-- `docs/real-pages.txt` 重抓到 `local/pages/refetch/`，58 页。中途网络断过一阵，补抓了一次；抓不到的是 404、403、证书不对。
-- v0.3.0 的代码（`git archive v0.3.0`，单独的 target）和现在的代码在同一批快照上跑：没用上规则的页 `article`、`full` 两种模式都一字不差（改表格之前）。
+照 `docs/web-capabilities.md` 的对比整理结论，站主用提问定了范围（2026-11-29）：
 
-**HANDOFF 留下的问题**（站主定：修不了、不影响用的移进 `ROADMAP.md`「已知局限」）
-- GitHub 的 PR 页（`src/html/sites/github.rs`）：
-  - 状态、合并人、分支、提交数从数据块读。
-  - 对话照网页顺序从 HTML 拼：代码评审的回复写明哪个文件，「提到」「加标签」这类事件不留。
-  - 中间没放进网页的写明几条，给两个接口网址。
-  - 合成样本 `github-pull`。
-- 表格（新的 `src/html/tables.rs`，通用的）：
-  - 跨行跨列的展开；几行表头并成一行；没有表头的拿第一行当表头。
-  - 行头留在本行；只放图的行和 `<caption>` 挪到表前。
-  - 排版用的表不动。
-  - 维基百科规则里原来那段并了进来。
-  - `markdown.rs`：表头空格子的分隔行补「-」。
-- 列表页不合并（`Article::listing`，`src/html/next.rs`）：
-  - 原来只看链接的字过半。
-  - 现在网页没说自己是文章（`og:type`、JSON-LD、microdata）、正文又是一条条短条目的也算。
-  - 工具结果写明「看着是列表页，没有合并」。
-- 图的段号只往后走（`src/html/images.rs`）：Quanta 电脑版、手机版各一张的那种不再对回前面。
-- 粗体、斜体头尾的空白挪到外面（`src/html/clean.rs`）。
-- 标题末尾和站名、域名一样的去掉；作者整个套在括号里的去掉括号（`src/html/meta.rs`）。
+- **v0.5.0 引擎这一版**（全在本机，不花钱）：
+  - 缓存（App 持有的 `PageCache`）、段落的稳定编号（用 engine-core v0.5.0 的，和 engine-txt 同一套）、按问题挑段落（`focus`，本机 BM25）、一次取几个网址（`urls`）。
+  - 网址的规矩：只取对话里出现过的网址（`SeenUrls`，防外泄）、允许 / 禁止名单、模型发起的守 robots.txt。
+  - 跳转时临时收 cookie（修 Nature 那类跳转）、先要 Markdown（Phase 4 和取 HTML 的逐页比，再定默认）。
+  - **离屏 WebKit 渲染从 Peck 搬进引擎**，三家共用（站主选的；「渲染归 App」的分工改了，Phase 1 写 `decisions/0009`、改 `CLAUDE.md`）；App 交的后备（Pith 交 Claude 的 `web_fetch`）。
+  - 小修：arXiv 网页版公式写两遍、Nature 作者那一行。
+  - 不做：DeepSeek 等别家搜索（留在 Peck、Pomelo）、能点能登录的浏览器。
+- **接入顺序**改成 Pith → Pomelo → Peck：
+  - v0.6.0 接 Pith，并进 Pith 1.3.0，和 engine-txt v0.4.0 同一版（engine-txt 那边的会话同天也定了，`engine-txt/docs/decisions/0010`）。
+  - v0.7.0 接 Pomelo。
+  - v0.8.0 接 Peck，在 Peck 1.4.0 接 engine-pdf 之后。
+  - 三家各自换掉什么、App 那边一起改什么、验收看什么，写在 `ROADMAP.md`「接三家 App」。
 
-**文档和版本**
-- `CHANGELOG.md` v0.4.0；`README.md`。
-- `ROADMAP.md`：Phase 5 完成，新加「已知局限」，「以后」指向对比汇报。
-- `docs/decisions/0008`：Phase 5 一节、PR、列表页、图的段号。
-- `docs/design.md`、`docs/toolkit.md`。
-- 新的 `docs/web-capabilities.md`；`CLAUDE.md`「六」的文档表加了它。
-- 版本号 0.4.0：`Cargo.toml`、`Cargo.lock`、`src/lib.rs` 的测试。
-- `docs/real-pages-sites.txt` 加了两个 PR，快照 072、073；Eurostat 这次抓到了（029）。
-- `examples/pages`：下一页那行写明是不是列表页。
-
-**对比汇报**（`docs/web-capabilities.md`）：别家 Harness 是网上查的；Pith、Pomelo、Peck 是只读它们的代码和计划文档。
+改的文件：
+- `ROADMAP.md`：版本表；新的 v0.5.0 范围、做法、Phase 表；接三家 App 的大纲；已知局限里两条标了 v0.5.0 修；以后；接入进度；验收清单的 Peck 那条改成 v0.8.0。
+- `docs/web-capabilities.md`：「四」开头写了站主定的；Peck 的评测框架已经删了（Peck 2026-11-29），去掉「评测围栏」。
+- `docs/design.md`、`docs/toolkit.md`：三家 App 的版本号改成新的。
+- 总仓库 `ROADMAP.md`：engine-web 那一行、那一节的版本表、「等站主」。
 
 ## 测试
 
-**检查**：`./scripts/check.sh` 通过（Mac）：fmt，两种配置的 test 和 clippy；206 次通过、0 个失败、5 个 `#[ignore]`（真跑）。
-
-**这一期改的取正文**：拿这一期开工前的代码比，跑了旧真实页 63 页、v0.4 真实页 63 页、重抓的 57 页、合成样本 52 份（快照数），每页逐词数过。
-- 变了的页，正文没少一个词。
-- 「少了」的只是原来挤在一起的格子拆开后数法变了（维基 IMF 份额表的「82,994.217.42」）。
-- 多出来的是原来丢掉的表格内容（arXiv 网页版论文的表 1、表 2）。
-- 变了的页逐页看过：统计局、ComputerBase、Python 文档、W3C、联储、CFR、MDN、Hacker News、公众号、PLOS。
-
-**用上规则的页**：重抓里的 GitHub 2 页、维基百科 3 页、arXiv、Nature 逐页看过；两个 PR 现网抓了看过（短的、中间缺 697 条的）。
-
-**现网**：只为对比抓了 PR 页和旧网址（免费）。真跑 Tavily：没跑（这一版不花钱）。
+只改了文档，没跑检查。上一轮（v0.4.0 发版）`./scripts/check.sh` 通过：206 次通过、0 个失败、5 个 `#[ignore]`。
 
 ## 已知问题
 
-修不了的都在 `ROADMAP.md`「已知局限」。这一轮新看到、留给以后的（写进了 `docs/web-capabilities.md`「之后怎么开发」）：
-- arXiv 网页版论文的公式写了两遍（MathML 的字加 TeX），v0.3 就这样。
-- Nature 的作者那一行是网页 meta 里的「Hassabis, Demis」（通讯作者）；全部作者在「文献」几行里。
+修不了的在 `ROADMAP.md`「已知局限」。上一轮留下的两条（arXiv 网页版公式写两遍、Nature 作者那一行）排进了 v0.5.0 Phase 6。
 
 ## 等站主
 
@@ -80,7 +53,7 @@ v0.4.0 发了：取正文、抓取、Tavily 搜索之外，加了站点规则（
    git push origin v0.4.0
    ```
 
-2. 看 `docs/web-capabilities.md`，**定下一版做什么**：引擎的候选（缓存、按问题挑段落、段落的稳定编号、网址规则、DeepSeek 搜索、后备和渲染的接口），还是先接哪个 App（Pith 1.3.0 的网页剪藏正好用得上）。
+2. 看 `ROADMAP.md`「v0.5.0」的 Phase 表，说开工再做。
 
 3. 有空照 `ROADMAP.md`「用户验收清单」v0.4.0 那条点一遍（不挡开发）。
 
@@ -116,6 +89,6 @@ ENGINE_WEB_TAVILY_KEY_FILE=<会话临时目录>/tavily.key cargo test --release 
 
 ## 下一轮
 
-等站主定下一版。定了以后先在 `ROADMAP.md` 写 Phase 计划，站主看过再做。
+站主说开工后做 v0.5.0 Phase 1：先改工具清单和例子（新参数、新的出错），写 `decisions/0009`–`0011`，改 `CLAUDE.md` 的分工和边界、`design.md`。动手前看 engine-core v0.5.0（段落编号）发了没有：没发，Phase 2 先做缓存，编号等它。
 
 比对的做法照旧：改代码前先跑一遍 `examples/pages` 存底（旧真实页 `local/pages/`、`local/pages/sites/`、`local/pages/refetch/`、合成样本各一份，输出放会话临时目录），改完再跑、逐个比，变了的页逐词数有没有丢字。

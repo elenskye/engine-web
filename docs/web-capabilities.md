@@ -72,7 +72,7 @@ Pith 是要得最全的：搜索（几家）、抓取、干净正文带小标题
 | 缓存 | ✗（`offset` 接着读会重抓） | Claude Code 15 分钟 | Peck 有自己的；Pith 没有 |
 | 按问题挑段落 | ◐（`web_find` 只认字面） | Claude Code、Tavily、Anthropic | Pith 的 /调查、省 token |
 | 段落的稳定编号（重抓后不变） | ✗ | 没有 | Pith 的 `[W12]` |
-| 网址规则（允许 / 禁止、robots.txt） | ◐（只有内网、同站） | Claude Code、Anthropic、官方 fetch | Peck 的评测围栏 |
+| 网址规则（允许 / 禁止、robots.txt） | ◐（只有内网、同站） | Claude Code、Anthropic、官方 fetch | 三家 App 的设置、模型发起的取页 |
 | 一次取几个网址 | ✗ | Gemini | Pith 的 /调查 |
 | 取不到时的后备 | ◐（只有 Tavily） | — | Pith 用 Claude 的 `web_fetch` |
 | JS 渲染 | ✗（`needs_js` 提示；`follow` 能接 App 渲染的页） | 真浏览器 | Peck 有 WebKit；Pith、Pomelo 没有 |
@@ -81,12 +81,14 @@ Pith 是要得最全的：搜索（几家）、抓取、干净正文带小标题
 
 ## 四、之后怎么开发（建议）
 
+> **站主 2026-11-29 定了**（计划在 `ROADMAP.md`「v0.5.0」「接三家 App」）：下面引擎这边的 1–4、6、7 全做，并成 v0.5.0，全在本机；渲染不只留接口，**把 Peck 的离屏 WebKit 搬进引擎**，三家共用；网址规则加上「只取对话里出现过的网址」（防外泄，学 Claude API）和 robots.txt（模型发起的守）；另加「跳转时临时收 cookie」（修 Nature 那类跳转）、「先要 Markdown」。**不做**：5（DeepSeek 等别家搜索留在 App）、能点能登录的浏览器。接入顺序改成 Pith（并进 Pith 1.3.0）→ Pomelo → Peck。下面是当时的建议，留着对照。
+
 **引擎这边**（每样不大，可以挑几样并成一版；做什么、哪一版由站主定）：
 
 1. **缓存**：像 `HostPacer` 一样由 App 持有的 `PageCache`（按网址、有时长）。`offset` 接着读、多页接着读都不重抓。Peck 可以换成它，Pith 也能用上。
 2. **按问题挑段落**：`web_fetch` 加 `focus`（一句话），本机给各段打分（BM25 这类，不调模型、免费），只交最相关的几段，带位置和前后文。学的是 Claude Code 和 Tavily，但交原文、带位置。
 3. **段落的稳定编号**：每段加一个按内容算的短编号，网页改版、重抓后不变的段编号不变。Pith 的 `[W12]` 可以直接用。
-4. **网址规则**：`FetchOptions` 加允许 / 禁止的域名和网址前缀（Peck 的评测围栏、App 的设置）；模型发起的抓取可选守 robots.txt。
+4. **网址规则**：`FetchOptions` 加允许 / 禁止的域名和网址前缀（App 的设置）；模型发起的抓取可选守 robots.txt。
 5. **搜索多一家**：DeepSeek 的搜索接口（Peck、Pomelo 在用，一次约 $0.00075），照 Tavily 那样报价记账。模型自带的搜索照旧留在模型那一层。
 6. **后备和渲染的接口**：`via` 的后备、JS 渲染都做成 App 交进来的函数（Pith 交 Claude 的 `web_fetch`，Peck 交 WebKit），工具清单不变。把 Peck 的 WebKit 搬进引擎会改「渲染归 App」的分工，要站主定。
 7. **小的**：arXiv 网页版论文的公式写了两遍（MathML 的字加 TeX）；一次取几个网址。
