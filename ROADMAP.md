@@ -12,7 +12,7 @@
 | v0.2.0 | **取正文**：字节 → Markdown 正文（表格、链接、代码块不丢）、标题作者日期站名、编码识别、类型判断、「可能要开 JavaScript」提示、`article` / `full` 两种模式；`web_extract`、`web_find`；工具包和命令行 | 云端为主 | **已发**（2026-11-27） |
 | v0.3.0 | **抓取和搜索**：`web_fetch`（跳转、超时、大小上限、内网检查、解压 gzip / br）；Tavily 的搜索、取页、爬站、站内地图（`web_search`、`web_crawl`、`web_map`）；报价和 `Usage`；模拟服务 | 本机（站主 2026-11-27 定） | **已发**（2026-11-27） |
 | v0.4.0 | **站点规则、图、多页**：文献页（arXiv、期刊、工作论文和智库）、维基百科、GitHub 的 README、issue 和 PR、微信公众号文章；文章里的图；多页文章自动合并（原 v0.5）；认出挡程序的验证页；表格整理 | 本机（站主 2026-11-28 定） | **已发**（2026-11-28） |
-| v0.5.0 | **缓存、挑段落、网址的规矩、渲染**：App 持有的缓存、段落的稳定编号、按问题挑段落、一次取几个网址；只取对话里出现过的网址、允许 / 禁止名单、robots.txt；跳转时临时收 cookie、先要 Markdown；离屏 WebKit 渲染脚本页（从 Peck 搬）、App 交的后备 | 本机（站主 2026-11-29 定） | 在做：Phase 1、2 完成 |
+| v0.5.0 | **缓存、挑段落、网址的规矩、渲染**：App 持有的缓存、段落的稳定编号、按问题挑段落、一次取几个网址；只取对话里出现过的网址、允许 / 禁止名单、robots.txt；跳转时临时收 cookie、先要 Markdown；离屏 WebKit 渲染脚本页（从 Peck 搬）、App 交的后备 | 本机（站主 2026-11-29 定） | 在做：Phase 1–3 完成 |
 | v0.6.0 | 接 Pith（并进 Pith 1.3.0「一个网址进知识库」）：`research/download.rs`、`research/content.rs` 的网页部分、`research/tavily.rs`、`web/mod.rs` 的取页（原 v0.7） | 本机（Pith 仓库） | 大纲 |
 | v0.7.0 | 接 Pomelo：`youzi/files.rs::fetch_page`、`youzi/office.rs::web_article`、`youzi/skills/web.rs`、`pub2md/search.rs` 的 Tavily（原 v0.6） | 本机（Pomelo 仓库） | 大纲 |
 | v0.8.0 | 接 Peck：`harness/tools/web.rs` 的抓取和取正文、`web_render.js` 和 `tools/socks.rs`、`gateway/search.rs` 的 Tavily（原 v0.5） | 本机（Peck 仓库） | 大纲 |
@@ -31,7 +31,7 @@
 | 缓存 | App 持有的 `PageCache`（和 `HostPacer` 一样由 App 建、交给引擎）：按网址存原件的字节、响应头、取的时间；时长、条数、总大小由 App 定（默认 15 分钟）；渲染过的另存一份；robots.txt 也存这里 | `offset` 接着读、多页接着读、`web_find` 跟在 `web_fetch` 后面都不重抓；`web_fetch` 加 `fresh: true` 绕过；结果写明「N 分钟前取的」。修掉「已知局限」里「`offset` 接着取会重抓」那条 |
 | 段落的稳定编号 | 用 engine-core v0.5.0 的函数（engine-txt v0.3.3 提的那个，`engine-txt/docs/decisions/0010`）：每段一个按内容算的 8 位短编号，同一篇里一样的段加 `-2`、`-3`；网页和文件用同一套，同一段在两边编号一样 | `Block` 加编号字段（和 engine-txt 同名，暂名 `key`），结构化数据里带、不插进正文；网页改版、重抓后没改的段编号不变，Pith 的引用 `[W12]` 记它，重抓后还对得上 |
 | 按问题挑段落 | `web_fetch`、`web_extract` 加 `focus`（一句话）：本机按词给各段打分（BM25，中文两字一组），不调模型、免费 | 只交最相关的几段（默认 8 段，照原文顺序），每段带位置和前后各一段；开头写明挑了几段、一共几段、去掉 `focus` 就是全文 |
-| 一次取几个网址 | `web_fetch` 加 `urls`（2–10 个，和 `url` 二选一） | 照顺序一页一节；`max_chars` 按页分，前面用不完的给后面（学 Gemini）；哪一页取不到写在那一节，整次不算失败 |
+| 一次取几个网址 | `web_fetch` 加 `urls`（最多 10 个，和 `url` 二选一） | 照顺序一页一节；`max_chars` 按页分，短页用不完的匀给别的页；哪一页取不到写在那一节，整次不算失败 |
 | 只取出现过的网址（防外泄） | App 持有、一个对话一份的 `SeenUrls`：App 放用户发的网址，引擎自动放它交回的网址（搜索结果、取回的网页里的链接、下一页、图、GitHub 的接口网址） | 模型发起的取页（`web_fetch`、只给网址的 `web_find`、`web_crawl`、`web_map`，`via: tavily` 也算）网址不在里面就不取，报 `url_not_seen`：先用 `web_search` 搜到它，或请用户贴给你（学 Claude API）。App 不给 `SeenUrls` 就不查 |
 | 允许 / 禁止名单 | `FetchOptions` 加域名（含子域名）和网址前缀的允许、禁止；禁止优先，允许名单不空就只取名单里的 | 报 `url_blocked`，写明是哪一条 |
 | robots.txt | 模型发起的取页、多页接着抓，先看网站的 robots.txt（照 RFC 9309，认 App 的名字和 `*`，存进缓存）；用户给的网址（App 标「用户」，比如贴一个网址进知识库）照取 | 不让取的报 `robots_disallowed`，写明哪一条规则，请用户自己打开或贴进来 |
@@ -56,7 +56,7 @@
 | --- | --- | --- | --- |
 | 1 底子与决定 | 工具清单的新参数、出错和例子（先审）；`decisions/0009`（渲染进引擎）、`0010`（缓存、段落编号、挑段落、一次几个网址）、`0011`（网址的规矩：出现过的、名单、robots.txt、临时 cookie、先要 Markdown）；`design.md`、`CLAUDE.md` 的分工和边界；依赖定下来 | 清单过 engine-core 的校验；例子写成测试（先 `#[ignore]`） | 完成（2026-11-29）：五份清单加了新参数、出错、结果字段，`web_fetch` 的 `url` 和 `urls` 二选一；还没做的例子写在 `tests/fixtures/pending-examples.json`，`pending_examples`（`#[ignore]`）照跑；`decisions/0009`–`0011`；`CLAUDE.md`「六」、`design.md`；依赖定了 `psl`（Phase 4 加），robots.txt、BM25、SOCKS5 自己写 |
 | 2 缓存和段落编号 | `PageCache`；`offset`、`max_pages`、`web_find` 用上；`fresh`；钉 engine-core v0.5.0，`Block` 加编号 | 模拟服务数请求次数：接着读不再发请求；重抓改了一段的网页，别的段编号不变 | 完成（2026-11-29）：`PageCache`（`FetchOptions::cache`、`fresh`、`Fetched::cached_at`）；钉 engine-core tag `v0.5.0`，`Block::key`、工具的 `data.keys` 和 `web_find` 的 `hits[].key`；`tests/cache.rs` 数请求次数；64 页真实页和全部合成样本的正文和 v0.4.0 一字不差 |
-| 3 挑段落、一次几个网址 | `focus`（BM25，中文两字一组，前后各一段）；`urls` | 合成样本和真实页：问一句，挑出的几段里有答案的那段；几个网址里有取不到的，照样交回别的 | 未开始 |
+| 3 挑段落、一次几个网址 | `focus`（BM25，中文两字一组，前后各一段）；`urls` | 合成样本和真实页：问一句，挑出的几段里有答案的那段；几个网址里有取不到的，照样交回别的 | 完成（2026-11-29）：`src/focus.rs`（BM25、小标题的分数给下面的段、参考文献那几节打折、表格带表头、`max_chars` 放不下先扔分数低的），`engine_web::focus`；`urls`（最多 10 个，字数先平分、短页省下的匀给别的页，取不到的写在那一节，Tavily 一次取完、`auto` 只交没成的）；真实页问 20 句，19 句答案在挑中的段里、1 句在带出来的前后段里；不给 `focus` 时 252 份真实页和合成样本的结果和 Phase 2 逐字节一样 |
 | 4 网址的规矩 | `SeenUrls`、`Origin`、允许 / 禁止名单、robots.txt；同一主域名的跳转和临时 cookie；先要 Markdown | 模拟服务：没出现过的不取、名单、robots.txt 的各种写法、cookie 只在一次抓取里；现网：Nature 的 DOI 跳到文章页；给 Markdown 的几个站和取 HTML 的逐页比，定默认要不要 | 未开始 |
 | 5 WebKit 渲染、后备 | 从 Peck 搬渲染（`web_render.js`、SOCKS5 代理、内容规则、沙盒、取消）；`needs_js` 自动渲染、`render: true`；`via: auto` 的顺序和 App 交的后备 | 本机：几页只有脚本外壳的真实页渲染后有正文；渲染里连不到本机和内网（解析到本机的域名、图片和脚本这类子资源、WebRTC）；取消能杀子进程；验证页不拿渲染再试 | 未开始 |
 | 6 小修、真实核对与收尾 | 公式写两遍、作者那一行；三批真实页和合成样本逐页比；文档（design、toolkit、CHANGELOG、README、工具清单）；`./scripts/check.sh` 三种配置（加 `render`）都过；打 tag | 发 v0.5.0 | 未开始 |
@@ -157,6 +157,7 @@ Pith 1.2.0（接 engine-pdf）做完才开；和 engine-txt v0.4.0 并进同一�
 | 公众号时不时回验证页（同一篇文章这次能抓、下次回「环境异常」） | 微信挡程序；引擎不绕过网站的防护 | 照实报 `bot_check`，模型改用 Tavily 或请用户在浏览器里打开 |
 | 知网、万方、维普、PubMed 的文献页 | 程序拿不到真实页（证书、验证码、脚本外壳、cookie 验证，`decisions/0008`） | 站主从浏览器存下来，或 App 渲染后交给 `web_extract`；PubMed 的文献走 PMC |
 | Nature 这类先跳到别的子域名设 cookie 的，默认停在第一跳 | 同站只认「只差 `www.`」，引擎不存 cookie（归 App） | 用户自己给的网址 App 放开 `follow_other_sites`；模型调用时换 `via: tavily`。v0.5.0 修（跳转时临时收 cookie） |
+| `focus` 认不出换了说法的（问「start」，原文写「established」） | 按词打分（BM25），不调模型、不认同义词 | 挑中的段前后各带一段，答案常在里面；对不上就换个说法再问，或去掉 `focus` 读全文 |
 | 合了几页时用 `offset` 接着取会重抓几页 | 引擎不缓存（归 App） | v0.5.0 Phase 2 修了：App 给了 `PageCache` 就不重抓（不给照旧） |
 | Tavily 取页没有标题、代码块被拍成一行；站内地图在有的站上很浅 | Tavily 交回的就是这样（取页只有网址和正文） | 要标题、要代码就本机抓 |
 | 门户页退回整个 `<body>` 后，`<div>` 写的导航还在 | 门户页不是文章，Readability 抽不出正文，通用的办法分不清导航和内容 | 门户页本来不该当文章读；要内容就读它链到的文章 |

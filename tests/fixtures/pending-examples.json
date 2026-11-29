@@ -1,14 +1,6 @@
 {
   "说明": "v0.5.0 还没做的工具例子（Phase 1 先写、先审）。tests/tools_net.rs 的 pending_examples（#[ignore]）照模拟服务跑；哪一条做完了就挪进 tools/<工具>.json 的 examples，setup 不是空的写成单独的测试。",
   "examples": [
-    {"phase": 3, "tool": "web_extract", "args": {"file": "tests/fixtures/html/zh-news.html", "focus": "坐地铁起步多少钱"},
-     "expect": {"contains": "〈票价〉第", "data": {"focus": {"picked": 1}}}},
-    {"phase": 3, "tool": "web_fetch", "args": {"url": "https://news.example.com/city/2026/line5-south.html", "focus": "南延段设了几座车站"},
-     "expect": {"contains": "按 focus 挑了"}},
-    {"phase": 3, "tool": "web_fetch", "args": {"urls": ["https://news.example.com/city/2026/line5-south.html", "https://news.example.com/missing"]},
-     "expect": {"contains": "第 2 个网址：https://news.example.com/missing", "data": {"results": [{"url": "https://news.example.com/city/2026/line5-south.html", "ok": true}, {"url": "https://news.example.com/missing", "ok": false, "error": "http_status"}]}}},
-    {"phase": 3, "tool": "web_fetch", "args": {"urls": ["https://news.example.com/city/2026/line5-south.html", "https://app.example.com/dashboard"], "offset": 100},
-     "expect": {"error": "bad_args"}},
     {"phase": 4, "setup": "seen: 只有 https://news.example.com/city/2026/line5-south.html", "tool": "web_fetch", "args": {"url": "https://partner.example.org/line5"},
      "expect": {"error": "url_not_seen"}},
     {"phase": 4, "setup": "rules: deny ads.example.net", "tool": "web_fetch", "args": {"url": "https://ads.example.net/a.html"},

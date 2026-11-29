@@ -1,6 +1,6 @@
 # HANDOFF
 
-更新：2026-11-29 · **v0.5.0 Phase 1、2 做完**（没打 tag；v0.4.0 已发）· 本机 Claude Code
+更新：2026-11-29 · **v0.5.0 Phase 3 做完、Phase 4 在做**（没打 tag；v0.4.0 已发）· 本机 Claude Code（Phase 3 的细节见 `ROADMAP.md` Phase 表和 `docs/decisions/0010`；这份整篇 Phase 4 做完再重写）
 
 > 准则（2026-11-29）：不再用云端开发，GUIDE 去掉了云端 Claude 那一方（总仓库 `docs/decisions/0014`），`CLAUDE.md`「二」「四」照新的重新生成，「六」的云端几条也删了。花钱的规矩、清理、引擎带的大文件照旧（「三」「五」）。
 

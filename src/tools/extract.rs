@@ -88,6 +88,46 @@ pub(super) fn web_extract(
     render(&article, url.as_deref(), head, mode, args, json!({}))
 }
 
+/// 这一次怎么交正文：从第几个字起、最多几个字、按问题挑段，是不是几个网址里的一节。
+pub(super) struct Shape<'a> {
+    pub offset: usize,
+    pub max_chars: usize,
+    /// 给了 `focus`（去掉空白后不是空的）。
+    pub focus: Option<&'a str>,
+    /// 几个网址里的一节（`urls`）：不写「资料」那句（开头写过一次），截断时写怎么单独接着取，没有 `next`。
+    pub section: bool,
+}
+
+impl<'a> Shape<'a> {
+    /// 照参数：`offset`、`max_chars`、`focus`。`focus` 和 `offset` 不能一起用。
+    pub(super) fn of(args: &'a Value) -> Result<Self, ToolError> {
+        let focus = args["focus"]
+            .as_str()
+            .map(str::trim)
+            .filter(|f| !f.is_empty());
+        let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+        if focus.is_some() && offset > 0 {
+            return Err(ToolError::new(
+                "bad_args",
+                "offset 不能和 focus 一起用。",
+                "focus 交回的是挑出的几段，不分段接着取：要接着读全文就去掉 focus、用 offset。",
+                false,
+            ));
+        }
+        Ok(Self {
+            offset,
+            max_chars: max_chars_of(args),
+            focus,
+            section: false,
+        })
+    }
+}
+
+/// 参数里的 `max_chars`（默认 20000）。
+pub(super) fn max_chars_of(args: &Value) -> usize {
+    args["max_chars"].as_u64().unwrap_or(20_000) as usize
+}
+
 /// 正文分段交回（`web_extract`、`web_fetch` 共用）。`head` 是标题下面另加的几行，`more` 是 `data` 里另加的字段。
 pub(super) fn render(
     article: &Article,
@@ -97,9 +137,23 @@ pub(super) fn render(
     args: &Value,
     more: Value,
 ) -> Result<Output, ToolError> {
+    render_as(article, url, head, mode, &Shape::of(args)?, args, more)
+}
+
+/// 照 `shape` 交正文：给了 `focus` 就只交挑出的几段（`decisions/0010`），不然从 `offset` 起交 `max_chars` 字。
+pub(super) fn render_as(
+    article: &Article,
+    url: Option<&str>,
+    head: Vec<String>,
+    mode: Mode,
+    shape: &Shape<'_>,
+    args: &Value,
+    more: Value,
+) -> Result<Output, ToolError> {
     let total = article.markdown.chars().count();
-    let offset = args["offset"].as_u64().unwrap_or(0) as usize;
-    let max_chars = args["max_chars"].as_u64().unwrap_or(20_000) as usize;
+    let Shape {
+        offset, max_chars, ..
+    } = *shape;
     if offset > 0 && offset >= total {
         return Err(ToolError::new(
             "bad_args",
@@ -108,8 +162,14 @@ pub(super) fn render(
             false,
         ));
     }
-    let (segment, end) = segment(&article.markdown, offset, max_chars);
-    let truncated = end < total;
+    // 按 focus 挑段；一段都对不上就照常交开头
+    let picked = shape
+        .focus
+        .map(|q| (q, crate::focus(article, q, crate::focus::TOP)));
+    let fitted = picked
+        .as_ref()
+        .filter(|(_, f)| !f.picked.is_empty())
+        .map(|(_, f)| fit(article, f, max_chars));
 
     let mut text = String::new();
     if let Some(t) = &article.title {
@@ -164,17 +224,9 @@ pub(super) fn render(
     if article.needs_js {
         text += "正文很短而有脚本：内容可能要开 JavaScript 才出来，下面的不一定全。\n";
     }
-    text += DATA_NOTE;
-    text.push('\n');
-    text += &wrap(url, segment);
-    if truncated {
-        text += &format!(
-            "\n（这是第 {}–{end} 字，一共 {total} 字；接着取：offset {end}。）",
-            offset + 1
-        );
-    }
-    if offset == 0 {
-        text += &image_lines(&article.images);
+    if !shape.section {
+        text += DATA_NOTE;
+        text.push('\n');
     }
 
     let mut data = json!({
@@ -183,15 +235,81 @@ pub(super) fn render(
         "mode": mode.key(),
         "needs_js": article.needs_js,
         "chars": total,
-        "offset": offset,
-        "end": end,
-        "truncated": truncated,
         "blocks": article.blocks.len(),
-        "markdown": segment,
         // 全文每段的稳定编号（只进 data，不进给模型的文字）
         "keys": article.blocks.iter().map(|b| b.key.as_str()).collect::<Vec<_>>(),
         "links": article.links.iter().map(|l| json!({"text": l.text, "url": l.url})).collect::<Vec<_>>(),
     });
+    let mut next = None;
+    if let Some((excerpt, f, dropped)) = &fitted {
+        let q = shape.focus.unwrap_or_default();
+        text += &format!(
+            "按 focus 挑了 {} 段（一共 {} 段）：照原文顺序，每段带位置，前后各带一段，标「相关」的是挑中的；去掉 focus 就是全文。{}\n",
+            f.picked.len(),
+            f.total,
+            if *dropped > 0 {
+                format!("还有 {dropped} 段放不下 max_chars，没交。")
+            } else {
+                String::new()
+            }
+        );
+        text += &wrap(url, excerpt);
+        let shown: Vec<&crate::Block> = f
+            .runs(&article.blocks)
+            .into_iter()
+            .flatten()
+            .map(|i| &article.blocks[i])
+            .collect();
+        text += &image_lines(
+            &article
+                .images
+                .iter()
+                .filter(|im| {
+                    shown
+                        .iter()
+                        .any(|b| im.paragraph == Some(b.paragraph) && im.page == b.page)
+                })
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        data["markdown"] = json!(excerpt);
+        data["truncated"] = json!(false);
+        data["focus"] = focus_json(article, q, f);
+    } else {
+        if let Some((q, f)) = &picked {
+            text += &format!(
+                "focus「{q}」在正文里一段都对不上（按词打分都是 0），下面照常交正文开头；换个说法，或去掉 focus。\n"
+            );
+            data["focus"] = focus_json(article, q, f);
+        }
+        let (segment, end) = segment(&article.markdown, offset, max_chars);
+        let truncated = end < total;
+        text += &wrap(url, segment);
+        if truncated {
+            text += &match (shape.section, url) {
+                (true, Some(u)) => format!(
+                    "\n（这一页交了第 {}–{end} 字，一共 {total} 字；要接着读就单独取：url 给 {u}、offset {end}。）",
+                    offset + 1
+                ),
+                _ => format!(
+                    "\n（这是第 {}–{end} 字，一共 {total} 字；接着取：offset {end}。）",
+                    offset + 1
+                ),
+            };
+        }
+        if offset == 0 {
+            text += &image_lines(&article.images);
+        }
+        data["offset"] = json!(offset);
+        data["end"] = json!(end);
+        data["truncated"] = json!(truncated);
+        data["markdown"] = json!(segment);
+        if truncated && !shape.section {
+            let mut n = args.clone();
+            n["offset"] = json!(end);
+            next = Some(n);
+        }
+    }
     for (key, value) in [
         ("title", &article.title),
         ("byline", &article.byline),
@@ -229,16 +347,78 @@ pub(super) fn render(
             data[k] = v;
         }
     }
-    let next = truncated.then(|| {
-        let mut next = args.clone();
-        next["offset"] = json!(end);
-        next
-    });
     Ok(Output {
         text,
         data,
         next,
         ..Output::default()
+    })
+}
+
+/// 这一页照 `shape` 要交多少字（几个网址分 `max_chars` 用）：给了 focus、对得上就是挑出的几段，不然是全文。
+pub(super) fn wanted(article: &Article, focus: Option<&str>) -> usize {
+    match focus.map(|q| crate::focus(article, q, crate::focus::TOP)) {
+        Some(f) if !f.picked.is_empty() => join(article, &f).chars().count(),
+        _ => article.markdown.chars().count(),
+    }
+}
+
+/// 挑出的几段放进 `max_chars`：放不下就先扔分数最低的，只剩一段还放不下就硬截。交回正文、留下的、扔了几段。
+fn fit(article: &Article, f: &crate::Focus, max_chars: usize) -> (String, crate::Focus, usize) {
+    let mut kept = f.clone();
+    loop {
+        let text = join(article, &kept);
+        if text.chars().count() <= max_chars {
+            return (text, kept.clone(), f.picked.len() - kept.picked.len());
+        }
+        if kept.picked.len() <= 1 {
+            let (cut, _) = segment(&text, 0, max_chars);
+            return (format!("{cut}……"), kept.clone(), f.picked.len() - 1);
+        }
+        let worst = kept
+            .picked
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| a.score.total_cmp(&b.score).then(b.index.cmp(&a.index)))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        kept.picked.remove(worst);
+    }
+}
+
+/// 挑出的段连着前后各一段写出来；隔开的几组之间是「……」。
+fn join(article: &Article, f: &crate::Focus) -> String {
+    f.runs(&article.blocks)
+        .iter()
+        .map(|run| {
+            run.iter()
+                .map(|&i| crate::focus::line(&article.blocks[i], f.is_picked(i)))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n……\n\n")
+}
+
+/// `data.focus`：问的话、挑了几段、一共几段、每段的位置和编号、分数。
+fn focus_json(article: &Article, query: &str, f: &crate::Focus) -> Value {
+    json!({
+        "query": query,
+        "picked": f.picked.len(),
+        "total": f.total,
+        "paragraphs": f.picked.iter().map(|p| {
+            let b = &article.blocks[p.index];
+            let mut v = json!({
+                "label": b.label(),
+                "key": b.key,
+                "paragraph": b.paragraph,
+                "score": (p.score * 1000.0).round() / 1000.0,
+            });
+            if let Some(page) = b.page {
+                v["page"] = json!(page);
+            }
+            v
+        }).collect::<Vec<_>>(),
     })
 }
 

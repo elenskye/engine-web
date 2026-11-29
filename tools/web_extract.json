@@ -58,13 +58,13 @@
       "url": {"type": "string"},
       "needs_js": {"type": "boolean"},
       "chars": {"type": "integer", "minimum": 0, "description": "正文一共多少字"},
-      "offset": {"type": "integer", "minimum": 0, "description": "这一段从第几个字起（从 0 数）"},
-      "end": {"type": "integer", "minimum": 0, "description": "这一段到第几个字为止（不含）"},
+      "offset": {"type": "integer", "minimum": 0, "description": "这一段从第几个字起（从 0 数；给了 focus 时没有）"},
+      "end": {"type": "integer", "minimum": 0, "description": "这一段到第几个字为止（不含；给了 focus 时没有）"},
       "truncated": {"type": "boolean", "description": "后面还有没交的"},
       "blocks": {"type": "integer", "minimum": 0, "description": "全文一共几段（web_find 的段号按它数）"},
-      "markdown": {"type": "string", "description": "这一段正文"},
+      "markdown": {"type": "string", "description": "这一段正文（给了 focus 时是挑出的几段，和给模型的一样）"},
       "keys": {"type": "array", "items": {"type": "string"}, "description": "全文每段的稳定编号（照段号顺序，和 web_find 的 hits[].key 同一套）：按这一段自己的字算，网页别处改了、重抓以后不变"},
-      "focus": {"type": "object", "description": "给了 focus 时：picked 挑了几段、total 一共几段、paragraphs 挑出的每段（label 位置、key 编号、score 分数）"},
+      "focus": {"type": "object", "description": "给了 focus 时：query 问的话、picked 挑了几段（0 是一段都对不上，照常交了开头）、total 一共几段、paragraphs 挑出的每段（label 位置、key 编号、paragraph 段号、page 第几页、score 分数）"},
       "links": {
         "type": "array",
         "items": {
@@ -74,7 +74,7 @@
         }
       }
     },
-    "required": ["kind", "encoding", "mode", "needs_js", "chars", "offset", "end", "truncated", "blocks", "markdown", "links"]
+    "required": ["kind", "encoding", "mode", "needs_js", "chars", "truncated", "blocks", "markdown", "links"]
   },
   "errors": [
     {
@@ -145,6 +145,18 @@
     },
     {
       "args": {"file": "tests/fixtures/html/zh-news.html", "url": "news/line5.html"},
+      "expect": {"error": "bad_args"}
+    },
+    {
+      "args": {"file": "tests/fixtures/html/zh-news.html", "focus": "坐地铁起步多少钱"},
+      "expect": {"contains": "〈票价〉第 12 段（相关）：南延段沿用全线网的里程计价", "data": {"chars": 654, "truncated": false}}
+    },
+    {
+      "args": {"file": "tests/fixtures/html/zh-news.html", "focus": "量子计算"},
+      "expect": {"contains": "一段都对不上", "data": {"offset": 0, "truncated": false}}
+    },
+    {
+      "args": {"file": "tests/fixtures/html/zh-news.html", "focus": "票价", "offset": 100},
       "expect": {"error": "bad_args"}
     }
   ]

@@ -1,6 +1,6 @@
 //! engine-web：Peck、Pith、Pomelo 共用的网页引擎（搜索、抓取、取正文）。设计见 `docs/design.md`。
 //!
-//! - 取正文（`extract`）：网页字节 → 标题、Markdown 正文、分段、链接、元数据；`find` 在里面找字。
+//! - 取正文（`extract`）：网页字节 → 标题、Markdown 正文、分段、链接、元数据；`find` 在里面找字，`focus` 按问题挑段（v0.5）。
 //! - 抓取（`fetch`）：网址 → 字节，跳转、内网、大小、超时的规矩在这里；发请求经 `Transport`（默认 ureq）；
 //!   App 持有的缓存 `PageCache`（v0.5）。
 //! - Tavily（`tavily`）：搜索、取页、爬站、站内地图，本地报价、按回复记点数。
@@ -17,6 +17,7 @@ mod error;
 mod fake;
 mod fetch;
 mod find;
+mod focus;
 mod html;
 mod pages;
 mod sniff;
@@ -38,6 +39,7 @@ pub use fetch::{
     FetchOptions, Fetched, HostPacer, LIMITS, Limits, check_url, fetch, is_public, same_site,
 };
 pub use find::{Loc, find};
+pub use focus::{Focus, Picked, focus};
 pub use pages::{
     DEFAULT_MAX_PAGES, FetchedArticle, MAX_PAGES, Pages, Stopped, fetch_article, follow,
 };

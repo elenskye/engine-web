@@ -13,7 +13,7 @@
         "type": "array",
         "maxItems": 10,
         "items": {"type": "string"},
-        "description": "一次读几个网址（2 到 10 个，和 url 二选一）：照顺序一页一节；max_chars 按页分，前面用不完的给后面；哪一页取不到写在那一节，别的照样交回。不能和 offset 一起用"
+        "description": "一次读几个网址（最多 10 个，和 url 二选一）：照顺序一页一节；max_chars 按页分，短页用不完的匀给别的页；哪一页取不到写在那一节，别的照样交回。不能和 offset 一起用，某一页要接着读就照那一节末尾写的用 url 和 offset 单独取"
       },
       "mode": {
         "type": "string",
@@ -75,7 +75,9 @@
     "type": "object",
     "properties": {
       "url": {"type": "string", "description": "最后的网址（跟过跳转之后）"},
-      "via": {"type": "string", "enum": ["local", "tavily", "app"], "description": "这次是谁取的：local 本机（渲染过的看 rendered）、tavily、app（App 给的后备，名字在 fallback）"},
+      "via": {"type": "string", "enum": ["local", "tavily", "app"], "description": "这次是谁取的：local 本机（渲染过的看 rendered）、tavily、app（App 给的后备，名字在 fallback）；几个网址时是第一个读到的那页的，每页的在 results 里"},
+      "urls": {"type": "integer", "minimum": 1, "description": "给了 urls 时一共几个网址"},
+      "ok": {"type": "integer", "minimum": 0, "description": "给了 urls 时读到了几个"},
       "cached_at": {"type": "string", "description": "从缓存里拿的：原来是什么时候取的（UTC，RFC 3339）；现抓的没有这一项"},
       "rendered": {"type": "boolean", "description": "用 WebKit 渲染过（要开 JavaScript 的页）"},
       "fallback": {"type": "string", "description": "via 是 app 时，App 的后备叫什么（如 Claude web_fetch）"},
@@ -100,12 +102,12 @@
       "end": {"type": "integer", "minimum": 0},
       "truncated": {"type": "boolean", "description": "正文后面还有没交的"},
       "blocks": {"type": "integer", "minimum": 0, "description": "全文一共几段（web_find 的段号按它数）"},
-      "markdown": {"type": "string", "description": "这一段正文"},
+      "markdown": {"type": "string", "description": "这一段正文（给了 focus 时是挑出的几段，和给模型的一样）"},
       "keys": {"type": "array", "items": {"type": "string"}, "description": "全文每段的稳定编号（照段号顺序，和 web_find 的 hits[].key 同一套）：按这一段自己的字算，网页别处改了、重抓以后不变"},
-      "focus": {"type": "object", "description": "给了 focus 时：picked 挑了几段、total 一共几段、paragraphs 挑出的每段（label 位置、key 编号、score 分数）"},
+      "focus": {"type": "object", "description": "给了 focus 时：query 问的话、picked 挑了几段（0 是一段都对不上，照常交了开头）、total 一共几段、paragraphs 挑出的每段（label 位置、key 编号、paragraph 段号、page 第几页、score 分数）"},
       "results": {
         "type": "array",
-        "description": "给了 urls 时每个网址一项：成功的另有 title、chars、via、cached_at，没成的有 error（种类）和 message",
+        "description": "给了 urls 时每个网址一项：成功的是单独取那一页的 data 加 ok（url 是给的网址，跳转过的另有 final_url），没成的有 error（种类）和 message",
         "items": {
           "type": "object",
           "properties": {"url": {"type": "string"}, "ok": {"type": "boolean"}, "error": {"type": "string"}, "message": {"type": "string"}},
@@ -285,6 +287,22 @@
     {
       "args": {"mode": "full"},
       "expect": {"error": "bad_args"}
+    },
+    {
+      "args": {"url": "https://news.example.com/city/2026/line5-south.html", "focus": "南延段设了几座车站"},
+      "expect": {"contains": "按 focus 挑了", "data": {"via": "local", "truncated": false}}
+    },
+    {
+      "args": {"urls": ["https://news.example.com/city/2026/line5-south.html", "https://news.example.com/missing"]},
+      "expect": {"contains": "第 2 个网址：https://news.example.com/missing\n没取到（http_status）", "data": {"via": "local", "urls": 2, "ok": 1}}
+    },
+    {
+      "args": {"urls": ["https://news.example.com/city/2026/line5-south.html", "https://app.example.com/dashboard"], "offset": 100},
+      "expect": {"error": "bad_args"}
+    },
+    {
+      "args": {"urls": ["https://news.example.com/missing", "http://localhost:5173/"]},
+      "expect": {"error": "http_status"}
     }
   ]
 }
