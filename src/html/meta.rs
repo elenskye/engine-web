@@ -67,6 +67,7 @@ impl Meta {
             images: Vec::new(),
             next_page: None,
             listing: false,
+            markdown_link: None,
         }
     }
 }

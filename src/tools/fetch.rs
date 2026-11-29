@@ -2,11 +2,14 @@
 //! 取不到正文、被网站挡了（含挡程序的验证页）、连不上时，App 给了 Tavily 密钥就改用 Tavily。PDF、图片这类原件作附件交回。
 
 use super::extract::{
-    Shape, article_of, follow_pages, mode_of, page_lines, render_as, stopped_json, wanted,
+    Shape, article_of, fetched_article, follow_pages, mode_of, page_lines, render_as, stopped_json,
+    wanted,
 };
-use super::{DATA_NOTE, Web, cache_line, fetch_opts, tavily_key, tool_error, usage};
+use super::{
+    DATA_NOTE, Web, cache_line, fetch_opts, seen_check, tavily_check, tavily_key, tool_error, usage,
+};
 use crate::tavily::{self, Client, Depth};
-use crate::{Article, Error, Mode, check_url, fetch, sniff};
+use crate::{Article, Error, FetchOptions, Mode, check_url, fetch, sniff};
 use engine_core::Cancel;
 use engine_core::call::{Attachment, AttachmentContent, Ctx, Files, Output, Quote, ToolError};
 use serde_json::{Value, json};
@@ -105,13 +108,15 @@ fn one(
     quote: Option<&Quote>,
 ) -> Result<Output, ToolError> {
     let url = check_url(raw).map_err(tool_error)?.to_string();
+    seen_check(web, &url)?;
     let mode = mode_of(args);
     let shape = Shape::of(args)?;
     let via = args["via"].as_str().unwrap_or("local");
     if via == "tavily" {
+        tavily_check(web, &url, ctx)?;
         return tavily_one(web, &url, args, ctx, quote, None, &shape);
     }
-    match local(web, &url, mode, args, ctx) {
+    match local(web, &fetch_opts(web, args), &url, mode, args, ctx) {
         Ok(got) => got.output(mode, &shape, args),
         Err(miss) if via == "auto" && miss.fallback && ctx.keys.get("tavily").is_some() => {
             tavily_one(web, &url, args, ctx, quote, Some(miss.why), &shape)
@@ -156,13 +161,15 @@ struct Miss {
 }
 
 impl Miss {
-    /// 能改用 Tavily 的：取不到正文、被网站挡了（401、403、429）、连不上、超时。内网、网址不对、跳到别的网站不换。
+    /// 能改用 Tavily 的：取不到正文、被网站挡了（401、403、429）、连不上、超时、robots.txt 暂时取不到。
+    /// 内网、网址不对、跳到别的网站、名单、robots.txt 不让的不换（不换办法绕过）。
     fn of(e: Error) -> Self {
         let fallback = matches!(
             e,
             Error::Network
                 | Error::Timeout
                 | Error::NoArticle
+                | Error::RobotsUnreachable { .. }
                 | Error::HttpStatus {
                     status: 401 | 403 | 429
                 }
@@ -188,10 +195,16 @@ impl Miss {
     }
 }
 
-/// 本机抓。
-fn local(web: &Web, url: &str, mode: Mode, args: &Value, ctx: &Ctx<'_>) -> Result<Got, Miss> {
-    let opts = fetch_opts(web, args);
-    let got = fetch(url, &opts, web.transport.as_ref(), ctx.cancel).map_err(Miss::of)?;
+/// 本机抓（`opts` 是这次调用的抓取设置，几个网址共用一份：robots.txt 只取一次）。
+fn local(
+    web: &Web,
+    opts: &FetchOptions,
+    url: &str,
+    mode: Mode,
+    args: &Value,
+    ctx: &Ctx<'_>,
+) -> Result<Got, Miss> {
+    let got = fetch(url, opts, web.transport.as_ref(), ctx.cancel).map_err(Miss::of)?;
     ctx.cancel.check().map_err(|e| Miss::tool(e.into()))?;
     // PDF、图片这类：不读，原件作附件交回，说明交给哪个工具
     if let Err(what) = sniff(&got.bytes, got.content_type.as_deref(), &got.url) {
@@ -226,10 +239,10 @@ fn local(web: &Web, url: &str, mode: Mode, args: &Value, ctx: &Ctx<'_>) -> Resul
             ..Output::default()
         }));
     }
-    let article = article_of(&got.bytes, got.content_type.as_deref(), &got.url, mode)
-        .map_err(|e| Miss::tool(fill_no_article(e)))?;
+    let article =
+        fetched_article(web, opts, &got, mode, ctx).map_err(|e| Miss::tool(fill_no_article(e)))?;
     // 有下一页就接着抓、合成一篇（只有取消算错）
-    let pages = follow_pages(web, &opts, article, &got.url, mode, args, ctx).map_err(Miss::tool)?;
+    let pages = follow_pages(web, opts, article, &got.url, mode, args, ctx).map_err(Miss::tool)?;
     let article = pages.article;
     let mut head = vec![format!("网址：{}", got.url)];
     if let Some(at) = got.cached_at {
@@ -388,6 +401,7 @@ fn many(
     let base = Shape::of(args)?;
     let via = args["via"].as_str().unwrap_or("local");
     let has_key = ctx.keys.get("tavily").is_some();
+    let opts = fetch_opts(web, args);
     let mut slots: Vec<Option<Result<Got, ToolError>>> = Vec::with_capacity(list.len());
     // 要交给 Tavily 的：第几个、网址、本机抓为什么没成
     let mut to_tavily: Vec<(usize, String, Option<String>)> = Vec::new();
@@ -400,12 +414,22 @@ fn many(
                 continue;
             }
         };
-        if via == "tavily" {
-            to_tavily.push((i, url, None));
-            slots.push(None);
+        if let Err(e) = seen_check(web, &url) {
+            slots.push(Some(Err(e)));
             continue;
         }
-        match local(web, &url, mode, args, ctx) {
+        if via == "tavily" {
+            match tavily_check(web, &url, ctx) {
+                Ok(()) => {
+                    to_tavily.push((i, url, None));
+                    slots.push(None);
+                }
+                Err(e) if e.kind == "cancelled" => return Err(e),
+                Err(e) => slots.push(Some(Err(e))),
+            }
+            continue;
+        }
+        match local(web, &opts, &url, mode, args, ctx) {
             Ok(got) => slots.push(Some(Ok(got))),
             Err(miss) if miss.error.kind == "cancelled" => return Err(miss.error),
             Err(miss) if via == "auto" && miss.fallback && has_key => {

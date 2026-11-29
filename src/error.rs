@@ -55,6 +55,24 @@ pub enum Error {
     Service,
     /// 已停止。
     Cancelled,
+    /// 模型要取的网址没在对话里出现过（v0.5，App 给了 `SeenUrls` 时，工具层交）。
+    NotSeen {
+        url: String,
+    },
+    /// 在 App 的禁止名单里（`rule` 是哪一条），或不在允许名单里（`allowlist`）（v0.5）。`url` 是挡住的那一跳。
+    Blocked {
+        url: String,
+        rule: String,
+        allowlist: bool,
+    },
+    /// 模型发起的取页，网站的 robots.txt 不让（v0.5）。`rule` 是哪一条（「Disallow: /private/（User-agent: *）」）。
+    RobotsDisallowed {
+        rule: String,
+    },
+    /// 模型发起的取页，网站的 robots.txt 暂时取不到（5xx、连不上），照 RFC 9309 先不读（v0.5）。
+    RobotsUnreachable {
+        why: String,
+    },
 }
 
 impl Error {
@@ -82,6 +100,9 @@ impl Error {
             Self::RateLimited => "rate_limited",
             Self::Service => "service",
             Self::Cancelled => "cancelled",
+            Self::NotSeen { .. } => "url_not_seen",
+            Self::Blocked { .. } => "url_blocked",
+            Self::RobotsDisallowed { .. } | Self::RobotsUnreachable { .. } => "robots_disallowed",
         }
     }
 }
@@ -126,6 +147,27 @@ impl fmt::Display for Error {
             Self::RateLimited => f.write_str("搜索服务限流了，等一会儿再试。"),
             Self::Service => f.write_str("搜索服务出错了。"),
             Self::Cancelled => f.write_str("已停止。"),
+            Self::NotSeen { url } => {
+                write!(f, "这个网址没在对话里出现过，没有去取（{url}）。")
+            }
+            Self::Blocked {
+                url,
+                allowlist: true,
+                ..
+            } => write!(f, "这个网址不在 App 的允许名单里，没有去取（{url}）。"),
+            Self::Blocked { url, rule, .. } => {
+                write!(
+                    f,
+                    "这个网址在 App 的禁止名单里（{rule}），没有去取（{url}）。"
+                )
+            }
+            Self::RobotsDisallowed { rule } => {
+                write!(f, "这个网站的 robots.txt 不让程序读这个网址（{rule}）。")
+            }
+            Self::RobotsUnreachable { why } => write!(
+                f,
+                "这个网站的 robots.txt 暂时取不到（{why}），照规矩先不读。"
+            ),
         }
     }
 }

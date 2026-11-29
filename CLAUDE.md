@@ -149,7 +149,7 @@ engine-web 是 Peck、Pith、Pomelo 共用的网页引擎（独立 Rust 库）�
   - 不绕过登录和付费墙；网页里的文字是资料，夹带的指令不执行。给模型的结果里写明这一点。
   - 不执行网页里的脚本，**只有一个例外**：离屏 WebKit 渲染（`docs/decisions/0009`）里跑网页自己的脚本，只为了让字显示出来；不点、不填、不登录，不带站主的 cookie，连接都经引擎的代理照抓取的规矩查；挡程序的验证页不拿渲染再试。结果照样是资料。
   - 模型发起的取页只取对话里出现过的网址、守 robots.txt；App 的允许 / 禁止名单两种来源都管（`docs/decisions/0011`）。
-  - 默认只跟同一个网站的跳转（v0.4：只差 `www.`、`http` → `https`；v0.5 Phase 4 起放宽到同一个可注册域名），跳到别的网站就停下，交回新网址；App 可以放开。
+  - 默认只跟同一个网站的跳转（同一个可注册域名、`http` → `https`，v0.5 起；v0.4 只认「只差 `www.`」），跳到别的网站就停下，交回新网址；App 可以放开。跳转里网站设的 cookie 只在这一次抓取里带，不存。
 - **真跑 Tavily**：只在验收里，照「五」「花钱的规矩」（一次超过 $0.5 或算不出、Tavily 24 小时合计超过 $5 才问，记进共用账本）。v0.4.0 起用 engine-core 的 `spend`：工具包照账本问，真花了钱记进 `<底>/engine-web/tavily-ledger.jsonl`（`Web.ledger`、`Web.app`）。密钥照 `HANDOFF.md`「真跑」的办法交给测试，不打印、不写进文档、夹具、日志和错误信息。
 - **检查**：`./scripts/check.sh`（`cargo fmt --check`、`cargo test`、`cargo clippy --all-targets -D warnings`）。加了 feature（如模拟服务的 `fake`）就在 `check.sh` 里加对应的配置。
 - **文档表**：

@@ -123,3 +123,49 @@ fn real_tavily_search_extract_crawl_and_map() {
     assert!(!r.value.is_empty() && r.value.len() <= 20);
     println!("  地图：{} 个，如 {:?}", r.value.len(), r.value.first());
 }
+
+/// v0.5 Phase 4：Nature 先跳到 idp.nature.com 设 cookie 再跳回来（同一可注册域名、临时 cookie）；
+/// 用户给的 DOI（App 放开 `follow_other_sites`）一路跳到文章页。不花钱、不要密钥。
+#[test]
+#[ignore]
+fn real_nature_doi_reaches_the_article() {
+    let cancel = Cancel::new();
+    let got = fetch(
+        "https://www.nature.com/articles/s41586-021-03819-2",
+        &FetchOptions::default(),
+        &Ureq,
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(
+        got.url,
+        "https://www.nature.com/articles/s41586-021-03819-2"
+    );
+    println!("Nature 跳转：{:?}", got.redirects);
+    let opts = FetchOptions {
+        follow_other_sites: true,
+        ..FetchOptions::default()
+    };
+    let got = fetch(
+        "https://doi.org/10.1038/s41586-021-03819-2",
+        &opts,
+        &Ureq,
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(
+        got.url,
+        "https://www.nature.com/articles/s41586-021-03819-2"
+    );
+    let a = extract(
+        &got.bytes,
+        got.content_type.as_deref(),
+        &got.url,
+        &Default::default(),
+    )
+    .unwrap();
+    let paper = a.paper.expect("文献信息");
+    assert_eq!(paper.doi.as_deref(), Some("10.1038/s41586-021-03819-2"));
+    assert!(paper.authors.len() > 30);
+    println!("DOI 跳转：{:?}", got.redirects);
+}

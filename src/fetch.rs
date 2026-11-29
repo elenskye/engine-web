@@ -7,9 +7,13 @@
 //!   App 放开时，跳到别的网站不带 App 给的 Cookie 和 Authorization。
 //! - 超时、大小上限 App 可以改，但不超过引擎的上限（[`LIMITS`]）。超了大小按收到的处理，标 `truncated`。
 //! - App 给了缓存（[`PageCache`]）就先查它，命中不联网；`fresh` 绕过（v0.5，`docs/decisions/0010`）。
+//! - 网址的规矩（v0.5，`docs/decisions/0011`）：App 的允许 / 禁止名单（[`UrlRules`]）每一跳都查；模型发起的
+//!   （[`Origin::Model`]）先看网站的 robots.txt；同一网站按可注册域名算（公共后缀表）；跳转里网站设的 cookie 只在这一次抓取里带。
 
 use crate::Error;
 use crate::cache::{How, PageCache, Want};
+use crate::cookies::Jar;
+use crate::robots::{Robots, Verdict};
 use crate::transport::{Request, Transport};
 use engine_core::Cancel;
 use engine_core::call::Zeroizing;
@@ -61,6 +65,91 @@ pub struct FetchOptions {
     pub cache: Option<Arc<PageCache>>,
     /// 不看缓存、重抓（抓到的换掉缓存里的）。
     pub fresh: bool,
+    /// 谁发起的（v0.5）：默认 [`Origin::User`]；工具包里的调用都是 [`Origin::Model`]，要先看 robots.txt。
+    pub origin: Origin,
+    /// App 的允许 / 禁止名单（v0.5），两种来源都管、每一跳都查。
+    pub rules: UrlRules,
+    /// 这一次先要 Markdown（`Accept: text/markdown,text/html;q=0.9`，v0.5）；缓存里和网页分开存。默认不要。
+    pub markdown: bool,
+    /// 网页正文太薄（要开 JavaScript、没读到正文）时再要一次网站给的 Markdown 版（v0.5，`docs/decisions/0011`）：
+    /// `fetch_article` 和工具包照它做。默认要。
+    pub markdown_rescue: bool,
+}
+
+/// 谁发起的这次取页（v0.5，`docs/decisions/0011`）：robots.txt 只管模型发起的（工具包里出现过的网址也是）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Origin {
+    /// 用户自己给的网址（App 直接调，比如贴一个网址进知识库）。默认。
+    #[default]
+    User,
+    /// 模型调工具取的。
+    Model,
+}
+
+/// App 的允许 / 禁止名单（v0.5）：每条是域名（含子域名，`example.com` 管 `a.example.com`）或网址前缀
+/// （`https://example.com/docs/`；不写协议的 `example.com/docs/` 两种协议都算）。禁止优先；允许名单不空就只取名单里的。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UrlRules {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+}
+
+impl UrlRules {
+    pub fn is_empty(&self) -> bool {
+        self.allow.is_empty() && self.deny.is_empty()
+    }
+
+    /// 这个网址能不能取；不能就交 [`Error::Blocked`]，写明是哪一条。
+    pub fn check(&self, url: &Url) -> Result<(), Error> {
+        if let Some(rule) = self.deny.iter().find(|r| rule_matches(r, url)) {
+            return Err(Error::Blocked {
+                url: url.to_string(),
+                rule: rule.trim().to_string(),
+                allowlist: false,
+            });
+        }
+        if !self.allow.is_empty() && !self.allow.iter().any(|r| rule_matches(r, url)) {
+            return Err(Error::Blocked {
+                url: url.to_string(),
+                rule: String::new(),
+                allowlist: true,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// 一条名单对不对得上这个网址。
+fn rule_matches(rule: &str, url: &Url) -> bool {
+    let rule = rule.trim();
+    if rule.is_empty() {
+        return false;
+    }
+    let prefix = |p: &str| {
+        Url::parse(p).is_ok_and(|mut p| {
+            p.set_fragment(None);
+            let mut u = url.clone();
+            u.set_fragment(None);
+            u.as_str().starts_with(p.as_str())
+        })
+    };
+    if rule.contains("://") {
+        return prefix(rule);
+    }
+    if rule.contains('/') {
+        return prefix(&format!("https://{rule}")) || prefix(&format!("http://{rule}"));
+    }
+    let domain = rule
+        .trim_start_matches("*.")
+        .trim_start_matches('.')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let host = url
+        .host_str()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    host == domain || host.ends_with(&format!(".{domain}"))
 }
 
 impl Default for FetchOptions {
@@ -78,6 +167,10 @@ impl Default for FetchOptions {
             pacer: None,
             cache: None,
             fresh: false,
+            origin: Origin::User,
+            rules: UrlRules::default(),
+            markdown: false,
+            markdown_rescue: true,
         }
     }
 }
@@ -92,6 +185,10 @@ impl fmt::Debug for FetchOptions {
             .field("allow_private", &self.allow_private)
             .field("cache", &self.cache)
             .field("fresh", &self.fresh)
+            .field("origin", &self.origin)
+            .field("rules", &self.rules)
+            .field("markdown", &self.markdown)
+            .field("markdown_rescue", &self.markdown_rescue)
             .field(
                 "headers",
                 &self.headers.iter().map(|(n, _)| n).collect::<Vec<_>>(),
@@ -100,9 +197,17 @@ impl fmt::Debug for FetchOptions {
     }
 }
 
-/// 默认的 `Accept`：先要网页和 Markdown（Peck 的写法）。
+/// 默认的 `Accept`：先要网页（日期、站名、文献信息都在网页的 `<head>` 里），再要 Markdown（Peck 的写法）。
 const ACCEPT: &str =
     "text/html,application/xhtml+xml,text/markdown;q=0.9,text/plain;q=0.8,*/*;q=0.5";
+/// 要 Markdown 版时（`FetchOptions::markdown`，v0.5）。
+const ACCEPT_MARKDOWN: &str =
+    "text/markdown,text/html;q=0.9,application/xhtml+xml;q=0.9,text/plain;q=0.8,*/*;q=0.5";
+
+/// robots.txt 最多存多久（RFC 9309：不超过 24 小时）。
+const ROBOTS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// robots.txt 暂时取不到（5xx、连不上）时，多久以后再试。
+const ROBOTS_RETRY: Duration = Duration::from_secs(60);
 
 /// 抓到的。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,12 +235,18 @@ pub fn fetch(
 ) -> Result<Fetched, Error> {
     cancel.check().map_err(|_| Error::Cancelled)?;
     let start = check_url(url)?;
+    // 名单、robots.txt 在查缓存之前查
+    opts.rules.check(&start)?;
+    if opts.origin == Origin::Model {
+        robots_check(&start, opts, transport, cancel)?;
+    }
     let max_bytes = opts.max_bytes.min(LIMITS.max_bytes);
     if let Some(cache) = opts.cache.as_ref().filter(|_| !opts.fresh) {
         let want = Want {
             allow_private: opts.allow_private,
             follow_other_sites: opts.follow_other_sites,
             max_bytes,
+            markdown: opts.markdown,
         };
         if let Some(hit) = cache.get(&start, &want) {
             return Ok(hit);
@@ -147,6 +258,7 @@ pub fn fetch(
             checked: !opts.allow_private,
             left_site,
             limit: max_bytes,
+            markdown: opts.markdown,
         };
         cache.put(&start, &got, how);
     }
@@ -165,8 +277,16 @@ fn fetch_live(
     let start_host = host_of(&current);
     let mut redirects = Vec::new();
     let mut left_site = false;
+    // 这一次抓取里网站设的 cookie（抓完就丢）
+    let mut jar = Jar::default();
     for hop in 0..=max_redirects {
         cancel.check().map_err(|_| Error::Cancelled)?;
+        if hop > 0 {
+            opts.rules.check(&current)?;
+            if opts.origin == Origin::Model {
+                robots_check(&current, opts, transport, cancel)?;
+            }
+        }
         let pinned = if opts.allow_private {
             Vec::new()
         } else {
@@ -188,20 +308,43 @@ fn fetch_live(
             .iter()
             .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
         {
-            req = req.header("Accept", ACCEPT);
+            req = req.header(
+                "Accept",
+                if opts.markdown {
+                    ACCEPT_MARKDOWN
+                } else {
+                    ACCEPT
+                },
+            );
         }
+        let from_jar = jar.header(&current);
+        let mut cookie_sent = false;
         for (name, value) in &opts.headers {
+            let is_cookie = name.eq_ignore_ascii_case("cookie");
             // 跟到别的网站：App 的 Cookie、Authorization 不带过去
-            if elsewhere
-                && (name.eq_ignore_ascii_case("cookie")
-                    || name.eq_ignore_ascii_case("authorization"))
-            {
+            if elsewhere && (is_cookie || name.eq_ignore_ascii_case("authorization")) {
+                continue;
+            }
+            if let (true, Some(extra)) = (is_cookie, &from_jar) {
+                let both = format!("{}; {extra}", value.as_str());
+                req.headers.push((name.clone(), Zeroizing::new(both)));
+                cookie_sent = true;
                 continue;
             }
             req.headers.push((name.clone(), value.clone()));
         }
+        if let (false, Some(extra)) = (cookie_sent, from_jar) {
+            req.headers.push(("Cookie".into(), Zeroizing::new(extra)));
+        }
         let resp = transport.send(&req, cancel)?;
         if matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
+            jar.take(
+                &current,
+                resp.headers
+                    .iter()
+                    .filter(|(n, _)| n == "set-cookie")
+                    .map(|(_, v)| v.as_str()),
+            );
             let next = resp
                 .header_value("location")
                 .and_then(|l| current.join(l.trim()).ok())
@@ -342,11 +485,141 @@ pub fn is_public(ip: IpAddr) -> bool {
     }
 }
 
-/// 同一个网站：主机一样（只差 `www.`），协议一样或者 http → https（Peck 的 `same_site`）。
+/// 同一个网站：同一个可注册域名（按公共后缀表：`idp.nature.com` 和 `www.nature.com` 是，`a.github.io` 和
+/// `b.github.io` 不是；IP 要一样），协议一样或者 http → https（v0.5 起；v0.4 只认「只差 `www.`」）。
 pub fn same_site(from: &Url, to: &Url) -> bool {
     let scheme_ok =
         from.scheme() == to.scheme() || (from.scheme() == "http" && to.scheme() == "https");
-    scheme_ok && host_of(from) == host_of(to)
+    scheme_ok && site_of(from.host_str().unwrap_or("")) == site_of(to.host_str().unwrap_or(""))
+}
+
+/// 可注册域名（公共后缀再加一级，小写）；IP、只有公共后缀的照原样。
+pub(crate) fn site_of(host: &str) -> String {
+    let h = host
+        .trim_end_matches('.')
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if h.parse::<IpAddr>().is_ok() {
+        return h;
+    }
+    psl::domain_str(&h).map_or(h.clone(), str::to_string)
+}
+
+/// 这个域名本身就是公共后缀（`com`、`github.io`、`co.uk`）。
+pub(crate) fn is_public_suffix(domain: &str) -> bool {
+    let d = domain.trim_end_matches('.').to_ascii_lowercase();
+    psl::suffix_str(&d) == Some(d.as_str())
+}
+
+/// 不抓、只查名单和 robots.txt（交给 Tavily 的网址用；`docs/decisions/0011`）。
+pub(crate) fn check_for_model(
+    url: &Url,
+    opts: &FetchOptions,
+    transport: &dyn Transport,
+    cancel: &Cancel,
+) -> Result<(), Error> {
+    opts.rules.check(url)?;
+    robots_check(url, opts, transport, cancel)
+}
+
+/// 模型发起的取页先看 robots.txt（`docs/decisions/0011`）：存在 App 的缓存里（最多 24 小时），没给缓存就每次取。
+fn robots_check(
+    url: &Url,
+    opts: &FetchOptions,
+    transport: &dyn Transport,
+    cancel: &Cancel,
+) -> Result<(), Error> {
+    if url.path() == "/robots.txt" {
+        return Ok(());
+    }
+    let origin = url.origin().ascii_serialization();
+    let robots = match opts.cache.as_ref().and_then(|c| c.robots(&origin)) {
+        Some(r) => r,
+        None => {
+            let r = load_robots(&origin, opts, transport, cancel)?;
+            if let Some(cache) = &opts.cache {
+                let ttl = if matches!(r, Robots::Unreachable { .. }) {
+                    ROBOTS_RETRY
+                } else {
+                    ROBOTS_TTL
+                };
+                cache.put_robots(&origin, r.clone(), ttl);
+            }
+            r
+        }
+    };
+    let path = match url.query() {
+        Some(q) => format!("{}?{q}", url.path()),
+        None => url.path().to_string(),
+    };
+    match robots.check(&path) {
+        Verdict::Allowed => Ok(()),
+        Verdict::Disallowed(rule) => Err(Error::RobotsDisallowed { rule }),
+        Verdict::Unreachable(why) => Err(Error::RobotsUnreachable { why }),
+    }
+}
+
+/// 取一个网站的 robots.txt：跟最多 5 次跳转（可以跳到别的网站，地址照样查）；4xx、跳转太多当全都允许，
+/// 5xx、429、连不上、超时当全都不允许（RFC 9309）。不带 App 的 Cookie。
+fn load_robots(
+    origin: &str,
+    opts: &FetchOptions,
+    transport: &dyn Transport,
+    cancel: &Cancel,
+) -> Result<Robots, Error> {
+    let url = Url::parse(&format!("{origin}/robots.txt")).map_err(|_| Error::BadUrl)?;
+    let ro = FetchOptions {
+        timeout: opts.timeout.min(Duration::from_secs(10)),
+        connect_timeout: opts.connect_timeout.min(Duration::from_secs(5)),
+        max_bytes: crate::robots::MAX_BYTES as u64,
+        max_redirects: 5,
+        follow_other_sites: true,
+        allow_private: opts.allow_private,
+        user_agent: opts.user_agent.clone(),
+        headers: vec![(
+            "Accept".into(),
+            Zeroizing::new("text/plain,*/*;q=0.5".into()),
+        )],
+        proxy: opts.proxy.clone(),
+        pacer: opts.pacer.clone(),
+        cache: None,
+        fresh: false,
+        origin: Origin::User,
+        rules: opts.rules.clone(),
+        markdown: false,
+        markdown_rescue: false,
+    };
+    Ok(match fetch_live(url, &ro, transport, cancel) {
+        Ok((got, _)) => Robots::parse(&got.bytes, &product(&opts.user_agent)),
+        Err(Error::HttpStatus { status }) if status == 429 || status >= 500 => {
+            Robots::Unreachable {
+                why: format!("HTTP {status}"),
+            }
+        }
+        Err(Error::Network) => Robots::Unreachable {
+            why: "连不上".into(),
+        },
+        Err(Error::Timeout) => Robots::Unreachable {
+            why: "超时".into()
+        },
+        Err(
+            Error::HttpStatus { .. }
+            | Error::TooManyRedirects
+            | Error::InsecureRedirect { .. }
+            | Error::Blocked { .. },
+        ) => Robots::AllowAll,
+        Err(e) => return Err(e),
+    })
+}
+
+/// User-Agent 的产品名（第一段，`/` 和空白之前，小写）：`Pith/1.3.0 (Macintosh)` → `pith`。
+fn product(user_agent: &str) -> String {
+    user_agent
+        .split(|c: char| c == '/' || c.is_whitespace())
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }
 
 /// 去掉 `www.` 的小写主机名。
@@ -459,10 +732,85 @@ mod tests {
             &u("https://example.com/a"),
             &u("https://evil.example/a")
         ));
-        assert!(!same_site(
-            &u("https://a.example.com/"),
-            &u("https://b.example.com/")
+        assert!(
+            same_site(
+                &u("https://idp.nature.com/a"),
+                &u("https://www.nature.com/b")
+            ),
+            "同一个可注册域名（v0.5）"
+        );
+        assert!(same_site(
+            &u("https://a.bbc.co.uk/"),
+            &u("https://www.bbc.co.uk/")
         ));
+        assert!(
+            !same_site(&u("https://a.github.io/"), &u("https://b.github.io/")),
+            "github.io 是公共后缀"
+        );
+        assert!(!same_site(
+            &u("https://bbc.co.uk/"),
+            &u("https://itv.co.uk/")
+        ));
+        assert!(!same_site(&u("https://1.2.3.4/"), &u("https://1.2.3.5/")));
+        assert!(
+            is_public_suffix("com") && is_public_suffix("github.io") && is_public_suffix("co.uk")
+        );
+        assert!(!is_public_suffix("nature.com"));
+    }
+
+    #[test]
+    fn rules_match_domains_and_prefixes_and_deny_wins() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        let rules = UrlRules {
+            allow: vec!["example.com".into(), "https://docs.other.org/guide/".into()],
+            deny: vec!["ads.example.com".into(), "example.com/private/".into()],
+        };
+        assert!(rules.check(&u("https://www.example.com/a")).is_ok());
+        assert!(rules.check(&u("https://docs.other.org/guide/x")).is_ok());
+        assert_eq!(
+            rules.check(&u("https://ads.example.com/x")),
+            Err(Error::Blocked {
+                url: "https://ads.example.com/x".into(),
+                rule: "ads.example.com".into(),
+                allowlist: false
+            })
+        );
+        assert!(matches!(
+            rules.check(&u("http://example.com/private/a")),
+            Err(Error::Blocked {
+                allowlist: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            rules.check(&u("https://docs.other.org/blog")),
+            Err(Error::Blocked {
+                allowlist: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            rules.check(&u("https://notexample.com/")),
+            Err(Error::Blocked {
+                allowlist: true,
+                ..
+            })
+        ));
+        assert!(
+            UrlRules::default()
+                .check(&u("https://any.example/"))
+                .is_ok()
+        );
+        let prefix = UrlRules {
+            deny: vec!["https://example.com".into()],
+            ..UrlRules::default()
+        };
+        assert!(
+            prefix.check(&u("https://example.com.evil.net/")).is_ok(),
+            "前缀规范化成 https://example.com/ 再比"
+        );
+        assert_eq!(product("Pith/1.3.0 (Macintosh)"), "pith");
+        assert_eq!(product("engine-web/0.5.0"), "engine-web");
     }
 
     #[test]

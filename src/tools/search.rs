@@ -1,6 +1,6 @@
 //! Tavily 的三个工具：`web_search`（搜索）、`web_crawl`（爬站，先报价、每次确认）、`web_map`（站内地图，同上）。
 
-use super::{DATA_NOTE, Web, tavily_key, tool_error, usage, wrap};
+use super::{DATA_NOTE, Web, seen_check, tavily_check, tavily_key, tool_error, usage, wrap};
 use crate::check_url;
 use crate::tavily::{self, Client, Crawl, Depth, Search};
 use engine_core::Cancel;
@@ -180,6 +180,8 @@ pub(super) fn web_crawl(
 ) -> Result<Output, ToolError> {
     let c = crawl_of(args)?;
     let key = tavily_key(ctx)?;
+    seen_check(web, &c.url)?;
+    tavily_check(web, &c.url, ctx)?;
     let reply = client(web, &key)
         .crawl(&c, ctx.cancel)
         .map_err(tool_error)?;
@@ -231,6 +233,8 @@ pub(super) fn web_map(
 ) -> Result<Output, ToolError> {
     let c = crawl_of(args)?;
     let key = tavily_key(ctx)?;
+    seen_check(web, &c.url)?;
+    tavily_check(web, &c.url, ctx)?;
     let reply = client(web, &key).map(&c, ctx.cancel).map_err(tool_error)?;
     let used = usage(web, reply.credits, quote, ctx);
     let mut text = if reply.value.is_empty() {

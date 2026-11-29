@@ -96,6 +96,11 @@ pub struct Article {
     pub listing: bool,
     /// 合并了几页时每页的网址（第 1 页在前）；没合并时是空的。
     pub pages: Vec<String>,
+    /// 网页写的 Markdown 版的网址（`<link rel="alternate" type="text/markdown">`，v0.5）。
+    pub markdown_link: Option<String>,
+    /// 正文换成了网站给的 Markdown 版（网页太薄时再要的，v0.5，`docs/decisions/0011`）：从哪个网址取的。
+    /// 标题、作者、日期、站名、文献信息 Markdown 里没有的照网页补上。
+    pub markdown_source: Option<String>,
 }
 
 /// 文献信息。字段照网页里写的原样（去掉多余空白），没写的就空着；不猜、不补。

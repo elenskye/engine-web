@@ -1,12 +1,6 @@
 {
   "说明": "v0.5.0 还没做的工具例子（Phase 1 先写、先审）。tests/tools_net.rs 的 pending_examples（#[ignore]）照模拟服务跑；哪一条做完了就挪进 tools/<工具>.json 的 examples，setup 不是空的写成单独的测试。",
   "examples": [
-    {"phase": 4, "setup": "seen: 只有 https://news.example.com/city/2026/line5-south.html", "tool": "web_fetch", "args": {"url": "https://partner.example.org/line5"},
-     "expect": {"error": "url_not_seen"}},
-    {"phase": 4, "setup": "rules: deny ads.example.net", "tool": "web_fetch", "args": {"url": "https://ads.example.net/a.html"},
-     "expect": {"error": "url_blocked"}},
-    {"phase": 4, "setup": "robots: news.example.com 的 robots.txt 写 Disallow: /private/", "tool": "web_fetch", "args": {"url": "https://news.example.com/private/memo.html"},
-     "expect": {"error": "robots_disallowed"}},
     {"phase": 5, "setup": "render: 模拟的渲染器把 dashboard 渲染出正文", "tool": "web_fetch", "args": {"url": "https://app.example.com/dashboard", "render": true},
      "expect": {"contains": "用 WebKit 渲染过", "data": {"via": "local", "rendered": true}}},
     {"phase": 5, "setup": "fallback: App 的后备叫 Claude web_fetch，没有 Tavily 密钥", "tool": "web_fetch", "args": {"url": "https://shop.example.com/item/42", "via": "auto"},

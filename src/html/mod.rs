@@ -46,6 +46,8 @@ pub(crate) struct Parts {
     pub next_page: Option<String>,
     /// 看着是列表页（`next::listing`）。
     pub listing: bool,
+    /// 网页写的 Markdown 版（`<link rel="alternate" type="text/markdown">`，绝对网址）。
+    pub markdown_link: Option<String>,
 }
 
 /// 不读的元素（Pith 的 `SKIP`）：`full` 模式走树、`<pre>` 取字时跳过。
@@ -102,6 +104,11 @@ const JS_SCRIPTS: usize = 5;
 /// 正文不到这么多字（不算空白）而有脚本，也提示可能要开 JavaScript。
 const JS_EMPTY_CHARS: usize = 20;
 
+/// 这个网址有站点规则（arXiv、维基百科……，`decisions/0008`）：抓的时候先要网页，不先要 Markdown（v0.5）。
+pub(crate) fn has_rule(url: &url::Url) -> bool {
+    sites::detect(Some(url)).is_some()
+}
+
 pub(crate) fn extract(html: &str, base: Option<&Url>, opts: &ExtractOptions) -> Parts {
     let original = html;
     // 站点规则（decisions/0008）：两种模式都先做 `fix`，article 模式再选正文的根
@@ -139,6 +146,7 @@ pub(crate) fn extract(html: &str, base: Option<&Url>, opts: &ExtractOptions) -> 
         .map(|t| meta::without_site(&t, parts.site.as_deref(), base));
     parts.bot_check = bot::detect(original, parts.title.as_deref(), &parts.markdown);
     parts.next_page = base.and_then(|b| next::next_page(&page, b));
+    parts.markdown_link = base.and_then(|b| markdown_link(&page, b));
     // 有下一页才要分是不是列表页；用上站点规则的是内容页（GitHub 的 PR 每条回复一个小标题，像条目）
     parts.listing = parts.next_page.is_some()
         && site.is_none()
@@ -158,6 +166,21 @@ pub(crate) fn extract(html: &str, base: Option<&Url>, opts: &ExtractOptions) -> 
         }
     }
     parts
+}
+
+/// 网页写的 Markdown 版：`<link rel="alternate" type="text/markdown" href>`（v0.5），http(s) 的绝对网址。
+fn markdown_link(doc: &Document, base: &Url) -> Option<String> {
+    doc.select(r#"link[rel~="alternate"][href]"#)
+        .nodes()
+        .iter()
+        .filter(|l| {
+            l.attr("type")
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("text/markdown"))
+        })
+        .find_map(|l| {
+            let u = base.join(l.attr("href")?.trim()).ok()?;
+            matches!(u.scheme(), "http" | "https").then(|| u.to_string())
+        })
 }
 
 fn readability_config() -> dom_smoothie::Config {

@@ -224,6 +224,72 @@ pub(crate) fn front_matter(md: &str) -> (Option<String>, &str) {
     (None, md)
 }
 
+/// YAML 头里的日期、作者（v0.5：网站给的 Markdown 常有）。只认顶格的「键: 值」和作者下面的「- 名字」。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct FrontMeta {
+    pub published: Option<String>,
+    pub byline: Option<String>,
+}
+
+pub(crate) fn front_meta(md: &str) -> FrontMeta {
+    let mut meta = FrontMeta::default();
+    let mut lines = md.lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return meta;
+    }
+    let clean = |v: &str| {
+        let v = v.trim().trim_matches(['"', '\'']).trim();
+        (!v.is_empty()).then(|| v.to_string())
+    };
+    let mut authors: Vec<String> = Vec::new();
+    let mut in_authors = false;
+    for line in lines {
+        let t = line.trim_end();
+        if t == "---" || t == "..." {
+            break;
+        }
+        if in_authors {
+            if let Some(item) = t
+                .trim_start()
+                .strip_prefix("- ")
+                .filter(|_| line.starts_with(' ') || line.starts_with('-'))
+            {
+                if let Some(name) = clean(item.split_once("name:").map_or(item, |(_, n)| n)) {
+                    authors.push(name);
+                }
+                continue;
+            }
+            in_authors = false;
+        }
+        if line.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let Some((key, value)) = t.split_once(':') else {
+            continue;
+        };
+        match key.trim().to_ascii_lowercase().as_str() {
+            "date" | "published" | "pubdate" | "publishdate" | "publish_date" | "published_at"
+            | "datepublished" => {
+                if meta.published.is_none() {
+                    meta.published = clean(value);
+                }
+            }
+            "author" | "authors" => match clean(value) {
+                Some(v) if v.starts_with('[') => {
+                    authors.extend(v.trim_matches(['[', ']']).split(',').filter_map(clean));
+                }
+                Some(v) => authors.push(v),
+                None => in_authors = true,
+            },
+            _ => {}
+        }
+    }
+    if !authors.is_empty() {
+        meta.byline = Some(authors.join("; "));
+    }
+    meta
+}
+
 /// 纯文本 → 段（按空行）。
 pub(crate) fn from_text(text: &str) -> Vec<Raw> {
     let mut out = Vec::new();
@@ -574,6 +640,33 @@ mod tests {
         assert_eq!(body, "\n<Intro>\n\nWelcome.\n");
         assert_eq!(front_matter("# 没有头\n"), (None, "# 没有头\n"));
         assert_eq!(front_matter("---\n没有收尾"), (None, "---\n没有收尾"));
+    }
+
+    #[test]
+    fn front_matter_gives_dates_and_authors() {
+        let md = "---\ntitle: A\ndate: 2026-02-12\nauthor: \"Celso Martinho\"\nrelated:\n  - /x\n---\nbody";
+        assert_eq!(
+            front_meta(md),
+            FrontMeta {
+                published: Some("2026-02-12".into()),
+                byline: Some("Celso Martinho".into())
+            }
+        );
+        let md = "---\nauthors:\n  - name: Ada\n  - Grace\npubDate: '2025-01-01'\n---\n";
+        assert_eq!(front_meta(md).byline.as_deref(), Some("Ada; Grace"));
+        assert_eq!(front_meta(md).published.as_deref(), Some("2025-01-01"));
+        assert_eq!(
+            front_meta("---\nauthors: [Ada, Grace]\n---\n")
+                .byline
+                .as_deref(),
+            Some("Ada; Grace")
+        );
+        assert_eq!(front_meta("# 没有头\n"), FrontMeta::default());
+        assert_eq!(
+            front_meta("---\nlast_updated: 2026-09-13\n---\n"),
+            FrontMeta::default(),
+            "更新日期不是发表日期"
+        );
     }
 
     #[test]

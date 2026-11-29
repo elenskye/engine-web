@@ -7,6 +7,7 @@
 //! - 一份缓存对一套请求头：不按 Cookie、User-Agent 分开存，App 换了就另建一份或 `clear`。
 
 use crate::Fetched;
+use crate::robots::Robots;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, MutexGuard};
@@ -18,6 +19,8 @@ pub struct PageCache {
     ttl: Duration,
     max_pages: usize,
     max_bytes: u64,
+    /// 存不存网页（工具包没拿到 App 的缓存时，自己建一份只存 robots.txt 的，这一次调用里用）。
+    pages: bool,
     inner: Mutex<Inner>,
 }
 
@@ -30,6 +33,8 @@ struct Inner {
     bytes: u64,
     /// 用的先后（扔最久没用的）。
     clock: u64,
+    /// 各网站的 robots.txt（v0.5 Phase 4）：网站（`https://host:port`）→ 规矩、存进来的时候、能存多久。
+    robots: HashMap<String, (Robots, Instant, Duration)>,
 }
 
 struct Slot {
@@ -53,6 +58,8 @@ pub(crate) struct Want {
     pub allow_private: bool,
     pub follow_other_sites: bool,
     pub max_bytes: u64,
+    /// 要的是 Markdown 版（和网页分开存）。
+    pub markdown: bool,
 }
 
 /// 存进去的那一次抓取是怎么抓的。
@@ -60,6 +67,8 @@ pub(crate) struct How {
     pub checked: bool,
     pub left_site: bool,
     pub limit: u64,
+    /// 要的是 Markdown 版。
+    pub markdown: bool,
 }
 
 impl PageCache {
@@ -81,8 +90,48 @@ impl PageCache {
             ttl,
             max_pages: max_pages.max(1),
             max_bytes,
+            pages: true,
             inner: Mutex::new(Inner::default()),
         }
+    }
+
+    /// 只存 robots.txt、不存网页的（工具包一次调用里用）。
+    pub(crate) fn robots_only() -> Self {
+        Self {
+            pages: false,
+            ..Self::new()
+        }
+    }
+
+    /// 存着的这个网站的 robots.txt（没过期的）。
+    pub(crate) fn robots(&self, origin: &str) -> Option<Robots> {
+        let mut inner = self.lock();
+        match inner.robots.get(origin) {
+            Some((r, born, ttl)) if born.elapsed() < *ttl => Some(r.clone()),
+            Some(_) => {
+                inner.robots.remove(origin);
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// 存这个网站的 robots.txt，存 `ttl` 久。最多存 1000 个网站，满了扔最早存的。
+    pub(crate) fn put_robots(&self, origin: &str, robots: Robots, ttl: Duration) {
+        let mut inner = self.lock();
+        if inner.robots.len() >= 1000 && !inner.robots.contains_key(origin) {
+            if let Some(oldest) = inner
+                .robots
+                .iter()
+                .min_by_key(|(_, (_, born, _))| *born)
+                .map(|(k, _)| k.clone())
+            {
+                inner.robots.remove(&oldest);
+            }
+        }
+        inner
+            .robots
+            .insert(origin.to_string(), (robots, Instant::now(), ttl));
     }
 
     /// 存着的页数（含还没清掉的过期的）。
@@ -99,12 +148,14 @@ impl PageCache {
         *self.lock() = Inner::default();
     }
 
-    /// 扔掉这个网址那一页（连同指它的别的网址）。
+    /// 扔掉这个网址那一页（连同指它的别的网址，和它的 Markdown 版）。
     pub fn forget(&self, url: &str) {
         if let Some(key) = key_of_str(url) {
             let mut inner = self.lock();
-            if let Some(id) = inner.keys.get(&key).copied() {
-                inner.remove(id);
+            for k in [variant(key.clone(), true), key] {
+                if let Some(id) = inner.keys.get(&k).copied() {
+                    inner.remove(id);
+                }
             }
         }
     }
@@ -115,7 +166,10 @@ impl PageCache {
 
     /// 查这个网址：没过期、合得上这次的规矩才交回（`cached_at` 填上取的时间）。
     pub(crate) fn get(&self, url: &Url, want: &Want) -> Option<Fetched> {
-        let key = key_of(url);
+        if !self.pages {
+            return None;
+        }
+        let key = variant(key_of(url), want.markdown);
         let mut inner = self.lock();
         let id = *inner.keys.get(&key)?;
         let slot = inner.slots.get(&id)?;
@@ -146,8 +200,14 @@ impl PageCache {
 
     /// 存一次抓到的（换掉这几个网址原来的）。`requested` 是一开始要的网址。
     pub(crate) fn put(&self, requested: &Url, fetched: &Fetched, how: How) {
-        let mut keys = vec![key_of(requested)];
-        if let Some(last) = key_of_str(&fetched.url).filter(|k| !keys.contains(k)) {
+        if !self.pages {
+            return;
+        }
+        let mut keys = vec![variant(key_of(requested), how.markdown)];
+        if let Some(last) = key_of_str(&fetched.url)
+            .map(|k| variant(k, how.markdown))
+            .filter(|k| !keys.contains(k))
+        {
             keys.push(last);
         }
         let mut inner = self.lock();
@@ -243,6 +303,15 @@ fn key_of(url: &Url) -> String {
     u.into()
 }
 
+/// Markdown 版另存一格：键前面加「markdown 」（网址里不会有空格）。
+fn variant(key: String, markdown: bool) -> String {
+    if markdown {
+        format!("markdown {key}")
+    } else {
+        key
+    }
+}
+
 fn key_of_str(url: &str) -> Option<String> {
     Url::parse(url.trim()).ok().map(|u| key_of(&u))
 }
@@ -304,6 +373,7 @@ mod tests {
             checked: true,
             left_site: false,
             limit: 1 << 20,
+            markdown: false,
         }
     }
 
@@ -311,7 +381,53 @@ mod tests {
         allow_private: false,
         follow_other_sites: false,
         max_bytes: 1 << 20,
+        markdown: false,
     };
+
+    #[test]
+    fn markdown_versions_and_robots_are_kept_apart() {
+        let cache = PageCache::new();
+        let url = u("https://docs.example.org/a");
+        cache.put(
+            &url,
+            &page("https://docs.example.org/a", "<p>html</p>"),
+            how(),
+        );
+        let md = How {
+            markdown: true,
+            ..how()
+        };
+        cache.put(&url, &page("https://docs.example.org/a", "# md"), md);
+        assert_eq!(cache.get(&url, &WANT).unwrap().bytes, b"<p>html</p>");
+        let want_md = Want {
+            markdown: true,
+            ..WANT
+        };
+        assert_eq!(cache.get(&url, &want_md).unwrap().bytes, b"# md");
+        cache.forget("https://docs.example.org/a");
+        assert!(
+            cache.get(&url, &want_md).is_none(),
+            "forget 连 Markdown 版一起扔"
+        );
+        cache.put_robots(
+            "https://docs.example.org",
+            Robots::AllowAll,
+            Duration::from_secs(60),
+        );
+        assert_eq!(
+            cache.robots("https://docs.example.org"),
+            Some(Robots::AllowAll)
+        );
+        cache.put_robots("https://x.example", Robots::AllowAll, Duration::ZERO);
+        assert_eq!(cache.robots("https://x.example"), None, "过期的不用");
+        assert_eq!(cache.len(), 0, "robots.txt 不算页数");
+        let only = PageCache::robots_only();
+        only.put(&url, &page("https://docs.example.org/a", "x"), how());
+        assert!(
+            only.get(&url, &WANT).is_none(),
+            "只存 robots.txt 的不存网页"
+        );
+    }
 
     fn u(s: &str) -> Url {
         Url::parse(s).unwrap()

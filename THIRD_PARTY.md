@@ -8,6 +8,7 @@
 | `dom_query` | `^0.28.0`（`markdown`） | MIT | HTML 解析、转 Markdown、`full` 模式走树；和 Peck 同一版（与 Tauri 共用 html5ever 0.39） | [crate](https://crates.io/crates/dom_query) |
 | `encoding_rs` | `^0.8.44` | (Apache-2.0 OR MIT) AND BSD-3-Clause | 按 BOM、声明的编码解码 | [crate](https://crates.io/crates/encoding_rs) |
 | `chardetng` | `^1.0.0` | Apache-2.0 OR MIT | 没声明编码又不是 UTF-8 时探测编码（Firefox 用的那个），见 `docs/decisions/0005` | [crate](https://crates.io/crates/chardetng) |
+| `psl` | `^2.1.267` | MIT OR Apache-2.0 | 公共后缀表（编进库里，不用运行时下载）：同一可注册域名的跳转、cookie 的 `Domain`（v0.5） | [crate](https://crates.io/crates/psl) |
 | `regex` | `^1.13.2` | MIT OR Apache-2.0 | 整理 Markdown（链接补全、图片只留说明），Peck 的 `tidy_markdown` 用的就是它 | [crate](https://crates.io/crates/regex) |
 | `url` | `^2.5.9` | MIT OR Apache-2.0 | 网址解析、相对链接补全 | [crate](https://crates.io/crates/url) |
 | `engine-core` | tag `v0.5.0` | UNLICENSED（站主自己的） | 工具清单、调用、命令行骨架、find、取消、花钱的规矩（`spend`）、段落的稳定编号（`stable_id`，v0.5） | [GitHub](https://github.com/elenskye/engine-core) |
@@ -20,4 +21,4 @@
 
 dom_smoothie、dom_query 有更新的版本（0.20 / 0.30，html5ever 0.40）。现在跟 Peck 钉同一版，见 `docs/decisions/0002`。
 
-v0.5 计划加的（Phase 4，`docs/decisions/0011`）：`psl`（`^2.1.267`，MIT OR Apache-2.0，公共后缀表编进库里，认可注册域名）。robots.txt、BM25、SOCKS5 代理自己写，不引依赖。
+v0.5 Phase 4 加了 `psl`（`docs/decisions/0011`）。robots.txt、cookie、BM25 自己写，SOCKS5 代理（Phase 5）从 Peck 搬，不引依赖。

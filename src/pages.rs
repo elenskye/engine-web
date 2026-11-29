@@ -56,6 +56,14 @@ pub fn fetch_article(
         &first.url,
         extract_opts,
     )?;
+    let article = rescue(
+        article,
+        &first.url,
+        fetch_opts,
+        transport,
+        cancel,
+        extract_opts,
+    )?;
     let pages = follow(article, &first.url, max_pages, cancel, |next| {
         let got = fetch(next, fetch_opts, transport, cancel)?;
         let a = extract(
@@ -71,6 +79,85 @@ pub fn fetch_article(
         article: pages.article,
         stopped: pages.stopped,
     })
+}
+
+/// 网页正文太薄（要开 JavaScript、没读到正文）时再要一次网站给的 Markdown 版（v0.5，`docs/decisions/0011`）：
+/// 网页写了 Markdown 版的网址（同一网站的）就取它，不然同一个网址用 `Accept: text/markdown` 再要一次。
+/// 拿到的是 Markdown、字比网页多才换；标题、作者、日期、站名、语言、文献信息 Markdown 里没有的照网页补。
+/// 有站点规则的、验证页、App 关了（`markdown_rescue`）的不再要。再要没成就照原样交回网页的（只有取消算错）。
+pub(crate) fn rescue(
+    article: Article,
+    url: &str,
+    fetch_opts: &FetchOptions,
+    transport: &dyn Transport,
+    cancel: &Cancel,
+    extract_opts: &ExtractOptions,
+) -> Result<Article, Error> {
+    let Ok(base) = url::Url::parse(url) else {
+        return Ok(article);
+    };
+    let thin = article.needs_js || article.markdown.trim().is_empty();
+    if !fetch_opts.markdown_rescue
+        || !thin
+        || article.kind != crate::Kind::Html
+        || article.bot_check.is_some()
+        || crate::html::has_rule(&base)
+    {
+        return Ok(article);
+    }
+    let target = article
+        .markdown_link
+        .as_deref()
+        .and_then(|l| url::Url::parse(l).ok())
+        .filter(|l| crate::same_site(&base, l))
+        .map_or_else(|| url.to_string(), |l| l.to_string());
+    let opts = FetchOptions {
+        markdown: true,
+        markdown_rescue: false,
+        ..fetch_opts.clone()
+    };
+    let got = match fetch(&target, &opts, transport, cancel) {
+        Ok(got) => got,
+        Err(Error::Cancelled) => return Err(Error::Cancelled),
+        Err(_) => return Ok(article),
+    };
+    let is_markdown = got
+        .content_type
+        .as_deref()
+        .is_some_and(|c| c.to_ascii_lowercase().contains("markdown"))
+        || target != url;
+    let Ok(md) = extract(
+        &got.bytes,
+        got.content_type.as_deref(),
+        &got.url,
+        extract_opts,
+    ) else {
+        return Ok(article);
+    };
+    if !is_markdown
+        || !matches!(md.kind, crate::Kind::Markdown | crate::Kind::Text)
+        || md.markdown.trim().chars().count() <= article.markdown.trim().chars().count()
+    {
+        return Ok(article);
+    }
+    let mut out = md;
+    for (to, from) in [
+        (&mut out.title, article.title),
+        (&mut out.byline, article.byline),
+        (&mut out.published, article.published),
+        (&mut out.site, article.site),
+        (&mut out.lang, article.lang),
+    ] {
+        if to.is_none() {
+            *to = from;
+        }
+    }
+    if out.paper.is_none() {
+        out.paper = article.paper;
+    }
+    out.markdown_link = article.markdown_link;
+    out.markdown_source = Some(got.url);
+    Ok(out)
 }
 
 /// 从取好的第一页（网址 `url`）起接着取：`load` 取一页，交回最后的网址和正文。只有取消算错，别的写进 `stopped`。

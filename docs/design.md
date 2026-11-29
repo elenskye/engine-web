@@ -118,13 +118,16 @@ pub mod tavily {
 
 // v0.5（docs/decisions/0009–0011）
 pub struct PageCache;                // App 持有：PageCache::new()（15 分钟、200 页、64 MB）、with_limits(ttl, pages, bytes)、len、clear、forget
-// FetchOptions 加：cache: Option<Arc<PageCache>>、fresh: bool（Phase 2）；origin: Origin（User | Model）、rules: UrlRules（allow / deny）（Phase 4）；render: Render（Off | Auto | Always）（Phase 5）
+// FetchOptions 加：cache: Option<Arc<PageCache>>、fresh: bool（Phase 2）；origin: Origin（User | Model）、rules: UrlRules { allow, deny }、
+//   markdown: bool（这一次先要 Markdown）、markdown_rescue: bool（网页太薄时再要，默认 true）（Phase 4）；render: Render（Off | Auto | Always）（Phase 5）
+// Article 加：markdown_link（网页写的 Markdown 版网址）、markdown_source（正文换成了 Markdown 版时从哪取的）（Phase 4）
+// Error 加：NotSeen { url }、Blocked { url, rule, allowlist }、RobotsDisallowed { rule }、RobotsUnreachable { why }（Phase 4）
 // Fetched 加：cached_at: Option<SystemTime>（Phase 2）
 // Block 加：key: String（engine-core stable_id，Phase 2）
 pub fn focus(article: &Article, query: &str, top: usize) -> Focus;  // 按问题挑段（BM25，Phase 3）：Focus { picked: Vec<Picked { index, score }>, total }、runs(&blocks)
-pub struct SeenUrls;                 // App 持有、一个对话一份：add、add_text、contains（Phase 4）
+pub struct SeenUrls;                 // App 持有、一个对话一份：new、add、add_text、contains、len、clear（Phase 4）
 pub trait Fallback: Send + Sync { fn name(&self) -> &str; fn fetch(&self, url: &str, cancel: &Cancel) -> Result<Fallen, Error>; }  // App 交的后备（Phase 5）
-// tools::Web 加：seen: Option<Arc<SeenUrls>>、fallback: Option<Arc<dyn Fallback>>（Phase 4–5）
+// tools::Web 加：seen: Option<Arc<SeenUrls>>（Phase 4）、fallback: Option<Arc<dyn Fallback>>（Phase 5）
 
 // v0.3：工具包（src/tools/）
 pub mod tools { pub struct Web { pub fetch: FetchOptions, pub transport: Arc<dyn Transport>, pub tavily_base: String }
@@ -138,7 +141,7 @@ pub mod tools { pub struct Web { pub fetch: FetchOptions, pub transport: Arc<dyn
 
 - **网址**：只认 http(s)；带用户名密码的拒；没有主机的拒。
 - **内网**：名字是 `localhost`、`*.localhost`、`*.local`、`*.internal` 的拒；解析出来有一个回环、私有网段、链路本地、100.64/10、未指定、组播、IPv6 的 ULA 或链路本地地址就拒（Peck 的 `is_public` 搬过来）。检查过的地址钉住再连，防 DNS 重绑定（用 ureq 的自定义解析，Phase 里核对做法）。App 可以放开（`allow_private`）。
-- **跳转**：自己跟，每一跳重新查网址和地址，最多 5 次；默认只跟同一个网站（只差 `www.`、`http` → `https`），跳到别的网站就停下，交回 `redirect_elsewhere` 和新网址；App 可以放开（Pith 的导入、Pomelo 的「添加网页」用户自己给的网址可以放开）。
+- **跳转**：自己跟，每一跳重新查网址和地址（名单、模型发起的再查 robots.txt），最多 5 次；默认只跟同一个网站（同一个可注册域名，按公共后缀表，`http` → `https`；v0.4 只认「只差 `www.`」），跳到别的网站就停下，交回 `redirect_elsewhere` 和新网址；App 可以放开（Pith 的导入、Pomelo 的「添加网页」用户自己给的网址可以放开）。跳转里网站设的 cookie 带给同一可注册域名的下一跳，抓完就丢（v0.5）。
 - **超时和大小**：默认总 30 s、连接 15 s、最多 10 MB；超了按收到的处理，标「不全」。App 可以改，但只能在引擎的上限之内。
 - **编码**：BOM → 合法的 UTF-8 → 声明的（HTTP 头 → 网页 meta / XML 声明）→ chardetng 探测。见 `docs/decisions/0005`。
 - **类型**：按内容判断，不信 Content-Type 和扩展名，看不出来才参考（Pith 的 `sniff` 搬过来，`src/sniff.rs`）：魔数认出 PDF、图片、Office（新旧两种）、EPUB、压缩包、音视频；像文字的再分 HTML、XML（`<?xml`、RSS）、JSON、Markdown、纯文本，后两种只能靠 Content-Type 或扩展名分；扩展名或 Content-Type 说是 Markdown 的，里面夹着 HTML 标签也还是 Markdown（GitHub 的 README）；像文字但 Content-Type 说是图片这类二进制的，信 Content-Type。PDF 头 `%PDF-` 要在开头，或者前 1 KB 里、前面只有空白或二进制字节（网页里写着「%PDF-1.7」的不算）。SVG 算图片。PDF、图片等交 `not_web`（`Error::NotWeb(Binary)`），原件作附件，App 再交给 engine-pdf 或别的引擎。
@@ -146,7 +149,11 @@ pub mod tools { pub struct Web { pub fetch: FetchOptions, pub transport: Arc<dyn
 - **做法**（`docs/decisions/0006`）：`Transport` 只发一个请求，规矩都在 `fetch`；默认的 `Ureq` 每个请求新建连接、只连检查过的地址；Mac 上系统 TLS、别的平台 rustls；自动解压 gzip、br；跟到别的网站时不带 App 给的 Cookie、Authorization。
 - **App 持有、交给引擎的**：同一站点的限速（`HostPacer`，Pith 隔 1.5 s）、缓存（`PageCache`，v0.5，`docs/decisions/0010`）、出现过的网址（`SeenUrls`，v0.5，`0011`）。要不要用、时长多少由 App 定。快照（长期存原件）归 App。
 - **WebKit 渲染**（v0.5 Phase 5，`docs/decisions/0009`）：脚本页在本机离屏渲染后照同一条路取正文，连接都经引擎的代理照上面的规矩查。
-- **网址的规矩**（v0.5 Phase 4，`docs/decisions/0011`）：模型发起的只取出现过的网址、守 robots.txt；允许 / 禁止名单；同一可注册域名的跳转和临时 cookie；先要 Markdown。
+- **网址的规矩**（v0.5 Phase 4，`docs/decisions/0011`）：
+  - 模型发起的（`Origin::Model`，工具包里都是）只取出现过的网址（`SeenUrls`）、守 robots.txt（RFC 9309：4xx 全都允许，5xx、连不上全都不允许，存 24 小时）。
+  - 允许 / 禁止名单（`UrlRules`）两种来源都管。
+  - 同一可注册域名的跳转和临时 cookie。
+  - 网页正文太薄（要开 JavaScript、没读到正文）时再要一次网站的 Markdown 版：网页写的 `rel=alternate` 网址，或同一个网址 `Accept: text/markdown`，元数据照网页补（`FetchOptions::markdown_rescue`，默认开）。
 
 ## 4. 取正文
 

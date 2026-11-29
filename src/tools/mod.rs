@@ -12,12 +12,11 @@ mod fetch;
 mod search;
 
 use crate::transport::{Transport, Ureq};
-use crate::{Binary, Error, FetchOptions};
+use crate::{Binary, Error, FetchOptions, Origin, PageCache, SeenUrls};
 use engine_core::call::{Ctx, Handler, Output, Quote, ToolError, Toolkit, Usage, Zeroizing};
 use engine_core::spend::{Book, Ledger};
 use engine_core::tool::ToolSpec;
 use serde_json::Value;
-use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 const MANIFEST: &[&str] = &[
@@ -43,6 +42,9 @@ pub struct Web {
     pub ledger: Ledger,
     /// 记进账本的 App 名字（Peck、Pith、Pomelo、命令行）。
     pub app: String,
+    /// 对话里出现过的网址（v0.5，`docs/decisions/0011`）：App 一个对话一份；给了就只取里面的（`url_not_seen`），
+    /// 工具交回的网址自动放进去。不给就不查。
+    pub seen: Option<Arc<SeenUrls>>,
 }
 
 impl Default for Web {
@@ -60,6 +62,7 @@ impl Web {
             tavily_base: crate::tavily::BASE.to_string(),
             ledger: Ledger::Shared,
             app: String::new(),
+            seen: None,
         }
     }
 
@@ -85,24 +88,18 @@ pub fn toolkit_with(web: Web) -> Toolkit<Web> {
         web,
         manifest,
         [
-            ("web_extract", Handler::new(extract::web_extract)),
-            ("web_find", Handler::new(extract::web_find)),
-            (
-                "web_fetch",
-                Handler::metered(fetch::web_fetch, fetch::quote),
-            ),
+            ("web_extract", Handler::new(run_extract)),
+            ("web_find", Handler::new(run_find)),
+            ("web_fetch", Handler::metered(run_fetch, fetch::quote)),
             (
                 "web_search",
-                Handler::metered(search::web_search, search::quote_search),
+                Handler::metered(run_search, search::quote_search),
             ),
             (
                 "web_crawl",
-                Handler::metered(search::web_crawl, search::quote_crawl),
+                Handler::metered(run_crawl, search::quote_crawl),
             ),
-            (
-                "web_map",
-                Handler::metered(search::web_map, search::quote_map),
-            ),
+            ("web_map", Handler::metered(run_map, search::quote_map)),
         ],
     )
     .expect("清单和实现一一对应")
@@ -124,14 +121,123 @@ fn shared() -> &'static Toolkit<Web> {
     TOOLKIT.get_or_init(toolkit)
 }
 
-/// 这次调用的抓取设置：`fresh: true` 时不看缓存（v0.5）。
-fn fetch_opts<'a>(web: &'a Web, args: &Value) -> Cow<'a, FetchOptions> {
-    if args["fresh"] == true && web.fetch.cache.is_some() {
-        let mut opts = web.fetch.clone();
+/// 每个工具调用完，把结果里的网址放进出现过的网址（错误里的也放：跳到别的网站时的新网址）。
+macro_rules! remembering {
+    ($($name:ident => $run:path),* $(,)?) => {$(
+        fn $name(
+            web: &Web,
+            args: &Value,
+            ctx: &Ctx<'_>,
+            quote: Option<&Quote>,
+        ) -> Result<Output, ToolError> {
+            // 参数里模型自己写的、还没出现过的网址，结果里出现了也不算（不然拼进网址的资料就成了「出现过的」）
+            let own = own_urls(web, args);
+            remember(web, $run(web, args, ctx, quote), &own)
+        }
+    )*};
+}
+
+remembering! {
+    run_extract => extract::web_extract,
+    run_find => extract::web_find,
+    run_fetch => fetch::web_fetch,
+    run_search => search::web_search,
+    run_crawl => search::web_crawl,
+    run_map => search::web_map,
+}
+
+/// 参数里所有字串中的网址（`url`、`urls`，也有夹在 `query`、`focus` 里的），去掉已经出现过的。
+fn own_urls(web: &Web, args: &Value) -> Vec<String> {
+    let Some(seen) = &web.seen else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    collect_urls(args, &mut found);
+    found.retain(|u| !seen.contains(u));
+    found
+}
+
+/// 结果（文字和 `data` 里所有的网址、DOI）放进 `web.seen`，`own` 里的除外。错误只收跳到别的网站时的新网址。
+fn remember(
+    web: &Web,
+    result: Result<Output, ToolError>,
+    own: &[String],
+) -> Result<Output, ToolError> {
+    let Some(seen) = &web.seen else {
+        return result;
+    };
+    let mut found = Vec::new();
+    match &result {
+        Ok(out) => {
+            found.extend(crate::seen::urls_in(&out.text));
+            collect_urls(&out.data, &mut found);
+        }
+        Err(e) if e.kind == "redirect_elsewhere" => found.extend(crate::seen::urls_in(&e.message)),
+        Err(_) => {}
+    }
+    let scratch = SeenUrls::new();
+    for u in own {
+        scratch.add(u);
+    }
+    for u in found {
+        if !scratch.contains(&u) {
+            seen.add(&u);
+        }
+    }
+    result
+}
+
+/// JSON 里的网址：整串是网址的，夹在字里的（正文、摘录），文献的 DOI（模型照着它去 doi.org 取是常事）。
+fn collect_urls(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) if s.starts_with("http://") || s.starts_with("https://") => {
+            out.push(s.clone());
+        }
+        Value::String(s) if s.contains("://") => out.extend(crate::seen::urls_in(s)),
+        Value::Array(items) => items.iter().for_each(|x| collect_urls(x, out)),
+        Value::Object(map) => {
+            for (k, x) in map {
+                match (k.as_str(), x.as_str()) {
+                    ("doi", Some(doi)) => out.push(format!("https://doi.org/{doi}")),
+                    _ => collect_urls(x, out),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 模型要取的网址出现过没有（App 给了 `seen` 时）。
+fn seen_check(web: &Web, url: &str) -> Result<(), ToolError> {
+    match &web.seen {
+        Some(seen) if !seen.contains(url) => Err(tool_error(Error::NotSeen {
+            url: url.to_string(),
+        })),
+        _ => Ok(()),
+    }
+}
+
+/// 这次调用的抓取设置：算模型发起的（守 robots.txt，v0.5）；`fresh: true` 时不看缓存。
+/// App 没给缓存时，这一次调用自己建一份只存 robots.txt 的（多页接着抓时不每页都去取 robots.txt）。
+fn fetch_opts(web: &Web, args: &Value) -> FetchOptions {
+    let mut opts = web.fetch.clone();
+    opts.origin = Origin::Model;
+    if opts.cache.is_none() {
+        opts.cache = Some(Arc::new(PageCache::robots_only()));
+    } else if args["fresh"] == true {
         opts.fresh = true;
-        Cow::Owned(opts)
-    } else {
-        Cow::Borrowed(&web.fetch)
+    }
+    opts
+}
+
+/// 交给 Tavily 的网址（`via: tavily`、`web_crawl`、`web_map`）也照名单、robots.txt 查；robots.txt 暂时取不到
+/// （本机连不上这个网站常是这样）不挡，让 Tavily 去取。
+fn tavily_check(web: &Web, url: &str, ctx: &Ctx<'_>) -> Result<(), ToolError> {
+    let opts = fetch_opts(web, &Value::Null);
+    let url = crate::check_url(url).map_err(tool_error)?;
+    match crate::fetch::check_for_model(&url, &opts, web.transport.as_ref(), ctx.cancel) {
+        Ok(()) | Err(Error::RobotsUnreachable { .. }) => Ok(()),
+        Err(e) => Err(tool_error(e)),
     }
 }
 
@@ -184,6 +290,30 @@ fn tool_error(e: Error) -> ToolError {
             e.to_string(),
             "网站挡了程序：可以用 web_fetch 加 via: tavily（花 Tavily 点数）再取；不行就告诉用户这一页要在浏览器里打开。",
             false,
+        ),
+        Error::NotSeen { .. } => ToolError::new(
+            "url_not_seen",
+            e.to_string(),
+            "只能读用户给过的网址，或搜索结果、读过的网页里出现过的网址：先用 web_search 搜到它，或请用户把网址贴给你。不要自己拼网址。",
+            false,
+        ),
+        Error::Blocked { .. } => ToolError::new(
+            "url_blocked",
+            e.to_string(),
+            "这是 App 的设置：换一个允许的网站，或告诉用户这个网址按设置不读。",
+            false,
+        ),
+        Error::RobotsDisallowed { .. } => ToolError::new(
+            "robots_disallowed",
+            e.to_string(),
+            "网站不让程序读：不要换办法绕过；请用户自己在浏览器里打开，或把内容贴给你。",
+            false,
+        ),
+        Error::RobotsUnreachable { .. } => ToolError::new(
+            "robots_disallowed",
+            e.to_string(),
+            "网站的 robots.txt 取不到时照规矩不读：等一会儿再试，或换 via: tavily，不行就请用户自己打开。",
+            true,
         ),
         other => ToolError::of(other.kind()),
     }

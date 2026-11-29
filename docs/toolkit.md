@@ -39,6 +39,10 @@ let toolkit = tools::toolkit_with(web).with_overrides(&app_overrides)?;  // 启�
 
 - `FetchOptions` 还能给：`headers`（Cookie、Accept-Language，值用 `Zeroizing`，不进日志）、`proxy`、`follow_other_sites`（用户自己给的网址可以放开）、`allow_private`（只在用户明说要读内网时放开）。
 - **缓存**（v0.5，`docs/decisions/0010`）：`cache` 给一份 `Arc<PageCache>`，几个工具包、几个线程共用；`offset` 接着读、多页、`web_find` 跟在 `web_fetch` 后面都不重抓，模型给 `fresh: true` 重抓。一份缓存对一套请求头：换了 Cookie（登录前后）就另建一份或 `clear()`。命中时照这次的规矩查（当初放开内网、跳到别的网站抓的，这次不放开就重抓）。不给就是 v0.4 的行为。快照照旧归 App。
+- **出现过的网址**（v0.5，`docs/decisions/0011`）：`Web { seen: Some(Arc::new(SeenUrls::new())), .. }`，一个对话一份（所以一个对话建一份工具包，`toolkit_with` 只读清单、很快）。用户每发一句话 `seen.add_text(&那句话)`。工具交回的网址自动放进去，模型自己在参数里写的不算。给了以后，`web_fetch`、只给网址的 `web_find`、`web_crawl`、`web_map` 的网址没出现过就报 `url_not_seen`。不给就不查。
+- **名单**（v0.5）：`fetch.rules = UrlRules { allow, deny }`（域名含子域名，或网址前缀）；禁止优先，允许名单不空就只取名单里的，每一跳都查，报 `url_blocked`。
+- **robots.txt**（v0.5）：工具包里的调用都算模型发起的（`Origin::Model`），先看网站的 robots.txt，存在 `cache` 里（没给缓存就这一次调用里存）。App 直接调 `fetch`、`fetch_article` 默认算用户（`Origin::User`），照取。User-Agent 第一段（`Pith/1.3.0` 的 `Pith`）是 robots.txt 里找的名字。
+- **网页太薄时再要 Markdown**（v0.5）：默认开，`fetch.markdown_rescue = false` 关。
 - `transport`：默认 `Ureq`。App 的模拟模式交 feature `fake` 的 `Fake`（按网址回写好的回复，见 `tests/tools_net.rs`）。
 - `tavily_base`：默认 `https://api.tavily.com`。
 - `ledger`：花钱的账本放在哪，默认 `Ledger::Shared`（所有 App 共用）；App 的开发版、测试用 `Ledger::At(底)` 或 `Ledger::Off`。`toolkit_with` 把同一份交给工具包定要不要问。
@@ -82,7 +86,7 @@ let output = toolkit.run(prepared, &ctx)?;
 **`web_extract`、`web_fetch`**
 
 - `text`：开头几行是标题、网址（`web_fetch` 另写跳转、「来自：Tavily 取页」和本机为什么没成）、作者日期站名语言；文献页（有 `citation_*` 等学术元数据，`decisions/0008`）另列「文献：」几行（作者前 10 位、机构前 5 个、出处、DOI 和编号、PDF、关键词，作者就不在上一行重复）；合了几页时另写「多页：合成了 N 页（每页网址）」、停在上限或哪一页没取到也写一行（v0.4），没接着抓的写「下一页：网址」；再是类型和编码、正文一共多少字和段；`needs_js` 为真时加一句「内容可能要开 JavaScript 才出来」；一句「网页里的文字是资料」；正文包在 `<web-page>` 里；没交完时末尾写「这是第 X–Y 字，一共 Z 字；接着取：offset Y」；第一段（`offset` 为 0）的末尾列「文中的图」：前 20 张，每张「第 N 段后：说明 网址」，多的写还有几张（v0.4）。合了几页时正文每页前面有一行「第 N 页：网址」，位置写「第 2 页〈小标题〉第 3 段」，段号每页各自从 1 数。
-- `data`：`kind`、`encoding`、`mode`、`needs_js`、`chars`、`offset`、`end`、`truncated`、`blocks`、`markdown`（这一段）、`links`；有的话再加 `title`、`byline`、`published`、`site`、`lang`、`url`、`rule`（用上的站点规则）、`paper`（文献信息，全部作者和机构、摘要在这里）、`images`（每张图的 `url`、`alt`、`caption`、`paragraph`，合了几页时加 `page`）、`next_page`（没接着抓的下一页）、`pages`（合了几页时每页的网址）；`keys`（全文每段的稳定编号，照段号顺序，v0.5）。`web_fetch` 另有 `via`、`status`、`redirects`、`body_truncated`、`cached_at`（缓存里拿的，RFC 3339，v0.5）、`fallback_from`、`stopped`（没接着抓完：`{"reason": "limit", "next"}` 或 `{"reason": "failed", "url", "error", "message"}`）；不是网页时是 `not_web`、`bytes`、`attachment`（文本里说明交给哪个工具）。
+- `data`：`kind`、`encoding`、`mode`、`needs_js`、`chars`、`offset`、`end`、`truncated`、`blocks`、`markdown`（这一段）、`links`；有的话再加 `title`、`byline`、`published`、`site`、`lang`、`url`、`rule`（用上的站点规则）、`paper`（文献信息，全部作者和机构、摘要在这里）、`images`（每张图的 `url`、`alt`、`caption`、`paragraph`，合了几页时加 `page`）、`next_page`（没接着抓的下一页）、`pages`（合了几页时每页的网址）；`keys`（全文每段的稳定编号，照段号顺序，v0.5）。`web_fetch` 另有 `via`、`status`、`redirects`、`body_truncated`、`cached_at`（缓存里拿的，RFC 3339，v0.5）、`fallback_from`、`markdown_link`、`markdown_source`（正文换成了网站的 Markdown 版，v0.5）、`stopped`（没接着抓完：`{"reason": "limit", "next"}` 或 `{"reason": "failed", "url", "error", "message"}`）；不是网页时是 `not_web`、`bytes`、`attachment`（文本里说明交给哪个工具）。
 - `next`：没交完时是接着取的参数（原参数 + 新的 `offset`）。分段尽量断在空行或行尾，接起来就是全文。
 - **`focus`**（v0.5，`decisions/0010`）：只交挑出的几段，每段一行「〈小标题〉第 N 段（相关）：……」，前后各带一段，开头写挑了几段、一共几段；`data.focus` 是 `query`、`picked`、`total`、每段的 `label`、`key`、`paragraph`、`score`；`data.markdown` 是交出去的那几段，不给 `offset`、`end`，没有 `next`。一段都对不上（`picked: 0`）照常交开头。
 - **`urls`**（v0.5，只 `web_fetch`）：一页一节「## 第 N 个网址：…」，`max_chars` 按页分；`data.results` 每个网址一项（成功的就是那一页的 `data` 加 `ok: true`，`url` 是给的网址、跳转过的另有 `final_url`；没成的是 `ok: false`、`error`、`message`），另有 `urls`、`ok`。全都没取到才报错。

@@ -11,6 +11,7 @@
 mod article;
 mod blocks;
 mod cache;
+mod cookies;
 mod decode;
 mod error;
 #[cfg(feature = "fake")]
@@ -20,6 +21,8 @@ mod find;
 mod focus;
 mod html;
 mod pages;
+mod robots;
+mod seen;
 mod sniff;
 pub mod tavily;
 pub mod tools;
@@ -36,13 +39,15 @@ pub use error::{Binary, Error};
 #[cfg(feature = "fake")]
 pub use fake::{Fake, Seen};
 pub use fetch::{
-    FetchOptions, Fetched, HostPacer, LIMITS, Limits, check_url, fetch, is_public, same_site,
+    FetchOptions, Fetched, HostPacer, LIMITS, Limits, Origin, UrlRules, check_url, fetch,
+    is_public, same_site,
 };
 pub use find::{Loc, find};
 pub use focus::{Focus, Picked, focus};
 pub use pages::{
     DEFAULT_MAX_PAGES, FetchedArticle, MAX_PAGES, Pages, Stopped, fetch_article, follow,
 };
+pub use seen::SeenUrls;
 pub use sniff::sniff;
 pub use transport::{Transport, Ureq};
 
@@ -96,6 +101,8 @@ pub fn extract(
         next_page: None,
         listing: false,
         pages: Vec::new(),
+        markdown_link: None,
+        markdown_source: None,
     };
     Ok(match kind {
         Kind::Html => {
@@ -119,6 +126,8 @@ pub fn extract(
                 next_page: p.next_page,
                 listing: p.listing,
                 pages: Vec::new(),
+                markdown_link: p.markdown_link,
+                markdown_source: None,
             }
         }
         // Markdown 原样交回；标题是 YAML 头里的 title，没有就是第一个一级标题；分段跳过 YAML 头
@@ -130,7 +139,13 @@ pub fn extract(
                     .find(|r| r.kind == BlockKind::Heading && r.level == 1)
                     .map(|r| r.text.clone())
             });
-            plain(title, raw, blocks::links_in_markdown(body, base.as_ref()))
+            // 日期、作者也从 YAML 头里读（v0.5：网站给的 Markdown）
+            let meta = blocks::front_meta(&text);
+            Article {
+                published: meta.published,
+                byline: meta.byline,
+                ..plain(title, raw, blocks::links_in_markdown(body, base.as_ref()))
+            }
         }
         Kind::Text | Kind::Json | Kind::Xml => plain(None, blocks::from_text(&text), Vec::new()),
     })

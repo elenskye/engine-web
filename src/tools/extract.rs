@@ -1,7 +1,7 @@
 //! `web_extract`（本机文件 → 正文）、`web_find`（在网页里找字），和 `web_fetch` 共用的「正文分段交回」。
 
-use super::{DATA_NOTE, Web, cache_line, fetch_opts, tool_error, wrap};
-use crate::{Article, ExtractOptions, FetchOptions, Mode, Stopped, extract, fetch};
+use super::{DATA_NOTE, Web, cache_line, fetch_opts, seen_check, tool_error, wrap};
+use crate::{Article, ExtractOptions, FetchOptions, Fetched, Mode, Stopped, extract, fetch};
 use engine_core::call::{Ctx, Output, Quote, ToolError};
 use engine_core::find::{Found, Match, Query};
 use serde_json::{Value, json};
@@ -30,6 +30,39 @@ pub(super) fn article_of(
     if let Some(by) = article.bot_check {
         return Err(tool_error(crate::Error::BotCheck { by }));
     }
+    if article.markdown.trim().is_empty() {
+        return Err(ToolError::of("no_article"));
+    }
+    Ok(article)
+}
+
+/// 抓到的网页 → 正文：网页太薄（要开 JavaScript、没读到正文）时再要网站的 Markdown 版（v0.5，`decisions/0011`）；
+/// 挡程序的验证页交 `bot_check`，正文为空交 `no_article`。
+pub(super) fn fetched_article(
+    web: &Web,
+    opts: &FetchOptions,
+    got: &Fetched,
+    mode: Mode,
+    ctx: &Ctx<'_>,
+) -> Result<Article, ToolError> {
+    let eopts = ExtractOptions {
+        mode,
+        ..Default::default()
+    };
+    let article =
+        extract(&got.bytes, got.content_type.as_deref(), &got.url, &eopts).map_err(tool_error)?;
+    if let Some(by) = article.bot_check {
+        return Err(tool_error(crate::Error::BotCheck { by }));
+    }
+    let article = crate::pages::rescue(
+        article,
+        &got.url,
+        opts,
+        web.transport.as_ref(),
+        ctx.cancel,
+        &eopts,
+    )
+    .map_err(tool_error)?;
     if article.markdown.trim().is_empty() {
         return Err(ToolError::of("no_article"));
     }
@@ -221,6 +254,9 @@ pub(super) fn render_as(
         article.encoding,
         article.blocks.len()
     );
+    if let Some(src) = &article.markdown_source {
+        text += &format!("正文是网站给的 Markdown 版（网页本身要开 JavaScript 才有正文）：{src}\n");
+    }
     if article.needs_js {
         text += "正文很短而有脚本：内容可能要开 JavaScript 才出来，下面的不一定全。\n";
     }
@@ -341,6 +377,12 @@ pub(super) fn render_as(
     }
     if !article.pages.is_empty() {
         data["pages"] = json!(article.pages);
+    }
+    if let Some(link) = &article.markdown_link {
+        data["markdown_link"] = json!(link);
+    }
+    if let Some(src) = &article.markdown_source {
+        data["markdown_source"] = json!(src);
     }
     if let Value::Object(more) = more {
         for (k, v) in more {
@@ -686,11 +728,12 @@ pub(super) fn web_find(
                 false,
             ));
         };
+        seen_check(web, &url)?;
         let mode = mode_of(args);
         let opts = fetch_opts(web, args);
         let got = fetch(&url, &opts, web.transport.as_ref(), ctx.cancel).map_err(tool_error)?;
         ctx.cancel.check()?;
-        let article = article_of(&got.bytes, got.content_type.as_deref(), &got.url, mode)?;
+        let article = fetched_article(web, &opts, &got, mode, ctx)?;
         let pages = follow_pages(web, &opts, article, &got.url, mode, args, ctx)?;
         notes = page_lines(&pages.article, pages.stopped.as_ref());
         if let Some(at) = got.cached_at {
