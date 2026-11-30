@@ -9,10 +9,11 @@
 ### 公共接口
 
 - `tools::Web::app_article`（默认 `false`）：App 自己存网页时打开。`web_fetch` 取到一页时 `data.article` 另带整篇正文（`blocks`：每段的 `key`、`kind`、`heading_path`、`paragraph`、`label`、`text`，合了几页时有 `page`；`images`、`paper`、`title` 等），附件里带原件（本机抓到的字节；Tavily 取页、App 的后备交回的是它们给的正文，`text/markdown` 或后备说的类型）。给模型的文字不变；`urls` 几个一起取时不带。
+- `Article::page_url`：网页自己写的网址（存网页时浏览器写在开头的 `<!-- saved from url=(…)… -->`，再是 `<link rel="canonical">`、`<meta property="og:url">`，只要 http(s) 的绝对网址）。`web_extract`、`web_fetch` 的 `data.page_url`；读本机文件（`web_extract` 给 `file`）时给模型的文字里多一行「原网址（网页里写的）：…」。存下的网页（本机的 .html）靠它认回原来的网址。
 
 ### App 升级要改什么
 
-- 不用改。要自己存网页的 App（Pith）打开 `app_article`，从 `data.article` 存分段、从附件存快照。
+- 不用改。要自己存网页的 App（Pith）打开 `app_article`，从 `data.article` 存分段、从附件存快照。自己拼 `Article { … }` 的要加上 `page_url`。
 
 ## v0.5.0（2026-11-29）
 

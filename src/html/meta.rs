@@ -68,6 +68,7 @@ impl Meta {
             next_page: None,
             listing: false,
             markdown_link: None,
+            page_url: None,
         }
     }
 }

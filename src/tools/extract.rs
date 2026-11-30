@@ -300,6 +300,10 @@ pub(super) fn render_as(
     if !meta.is_empty() {
         text += &format!("{}\n", meta.join(" · "));
     }
+    // 本机文件（存下的网页）：网页自己写的原网址
+    if let (None, Some(u)) = (url, &article.page_url) {
+        text += &format!("原网址（网页里写的）：{u}\n");
+    }
     for line in &paper_lines {
         text += line;
         text.push('\n');
@@ -444,6 +448,9 @@ pub(super) fn render_as(
     }
     if let Some(src) = &article.markdown_source {
         data["markdown_source"] = json!(src);
+    }
+    if let Some(u) = &article.page_url {
+        data["page_url"] = json!(u);
     }
     if let Value::Object(more) = more {
         for (k, v) in more {

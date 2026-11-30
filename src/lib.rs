@@ -111,6 +111,7 @@ pub fn extract(
         pages: Vec::new(),
         markdown_link: None,
         markdown_source: None,
+        page_url: None,
     };
     Ok(match kind {
         Kind::Html => {
@@ -136,6 +137,7 @@ pub fn extract(
                 pages: Vec::new(),
                 markdown_link: p.markdown_link,
                 markdown_source: None,
+                page_url: p.page_url,
             }
         }
         // Markdown 原样交回；标题是 YAML 头里的 title，没有就是第一个一级标题；分段跳过 YAML 头

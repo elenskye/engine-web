@@ -49,6 +49,8 @@ pub(crate) struct Parts {
     pub listing: bool,
     /// 网页写的 Markdown 版（`<link rel="alternate" type="text/markdown">`，绝对网址）。
     pub markdown_link: Option<String>,
+    /// 网页自己写的网址（`page_url`）。
+    pub page_url: Option<String>,
 }
 
 /// 不读的元素（Pith 的 `SKIP`）：`full` 模式走树、`<pre>` 取字时跳过。
@@ -149,6 +151,7 @@ pub(crate) fn extract(html: &str, base: Option<&Url>, opts: &ExtractOptions) -> 
     parts.bot_check = bot::detect(original, parts.title.as_deref(), &parts.markdown);
     parts.next_page = base.and_then(|b| next::next_page(&page, b));
     parts.markdown_link = base.and_then(|b| markdown_link(&page, b));
+    parts.page_url = page_url(original, &page);
     // 有下一页才要分是不是列表页；用上站点规则的是内容页（GitHub 的 PR 每条回复一个小标题，像条目）
     parts.listing = parts.next_page.is_some()
         && site.is_none()
@@ -168,6 +171,45 @@ pub(crate) fn extract(html: &str, base: Option<&Url>, opts: &ExtractOptions) -> 
         }
     }
     parts
+}
+
+/// 网页自己写的网址：存网页时浏览器写在开头的 `saved from url`（Chrome、Safari、IE 的「网页，仅 HTML」），
+/// 再是 `<link rel="canonical">`、`<meta property="og:url">`。只要 http(s) 的绝对网址（存下的网页没有可以拼的基址）。
+fn page_url(html: &str, doc: &Document) -> Option<String> {
+    let absolute = |s: &str| {
+        let u = Url::parse(s.trim()).ok()?;
+        matches!(u.scheme(), "http" | "https").then(|| u.to_string())
+    };
+    // `<!-- saved from url=(0047)https://… -->`：括号里是网址的长度，只在开头几 KB 里
+    let head = &html[..html.len().min(4096)];
+    let head = &head[..(0..=head.len())
+        .rev()
+        .find(|i| head.is_char_boundary(*i))
+        .unwrap_or(0)];
+    let saved = head.find("saved from url=").and_then(|at| {
+        let rest = &head[at + "saved from url=".len()..];
+        let rest = rest
+            .strip_prefix('(')
+            .and_then(|r| r.split_once(')'))
+            .map_or(rest, |(_, r)| r);
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '<')
+            .unwrap_or(rest.len());
+        absolute(rest[..end].trim_end_matches("-->"))
+    });
+    saved
+        .or_else(|| {
+            doc.select(r#"link[rel~="canonical"][href]"#)
+                .nodes()
+                .iter()
+                .find_map(|l| absolute(&l.attr("href")?))
+        })
+        .or_else(|| {
+            doc.select(r#"meta[property="og:url"][content]"#)
+                .nodes()
+                .iter()
+                .find_map(|m| absolute(&m.attr("content")?))
+        })
 }
 
 /// 网页写的 Markdown 版：`<link rel="alternate" type="text/markdown" href>`（v0.5），http(s) 的绝对网址。

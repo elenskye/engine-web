@@ -291,3 +291,55 @@ fn apps_can_override_and_export() {
     // 只剩本机文件的 web_extract：例子不联网
     toolkit.check_examples(&host.ctx(&cancel)).unwrap();
 }
+
+#[test]
+fn saved_pages_tell_their_original_url() {
+    let dir = std::env::temp_dir().join(format!("engine-web-saved-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = "<body><article><h1>标题</h1><p>正文第一段，足够长的一段话，讲的是存下来的网页。</p></article></body></html>";
+    let cases = [
+        (
+            "<!DOCTYPE html>\n<!-- saved from url=(0040)https://example.com/news/2024/a.html?x=1 -->\n<html><head><title>存下的</title><link rel=\"canonical\" href=\"https://example.com/other\"></head>",
+            Some("https://example.com/news/2024/a.html?x=1"),
+        ),
+        (
+            "<html><head><title>只写了 canonical</title><link rel=\"canonical\" href=\"https://example.org/p/7\"><meta property=\"og:url\" content=\"https://example.org/og\"></head>",
+            Some("https://example.org/p/7"),
+        ),
+        (
+            "<html><head><title>只有 og</title><link rel=\"canonical\" href=\"/relative\"><meta property=\"og:url\" content=\"https://example.net/og\"></head>",
+            Some("https://example.net/og"),
+        ),
+        ("<html><head><title>什么都没写</title></head>", None),
+    ];
+    let host = LocalHost::default();
+    let cancel = Cancel::new();
+    for (i, (head, want)) in cases.iter().enumerate() {
+        let path = dir.join(format!("p{i}.html"));
+        std::fs::write(&path, format!("{head}{body}")).unwrap();
+        let out = tools::call(
+            "web_extract",
+            &json!({"file": path.to_string_lossy()}),
+            &host.ctx(&cancel),
+        )
+        .unwrap();
+        assert_eq!(out.data["page_url"].as_str(), *want, "第 {i} 份");
+        match want {
+            Some(u) => assert!(
+                out.text.contains(&format!("原网址（网页里写的）：{u}")),
+                "{}",
+                out.text
+            ),
+            None => assert!(!out.text.contains("原网址")),
+        }
+        let a = engine_web::extract(
+            format!("{head}{body}").as_bytes(),
+            None,
+            "",
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(a.page_url.as_deref(), *want);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
