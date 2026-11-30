@@ -80,7 +80,7 @@ v0.5.0（缓存、挑段落、网址的规矩、渲染）六期都做完、打�
    ```
 
 2. 想看效果：`ROADMAP.md`「用户验收清单」v0.5.0 那条（渲染、挑段落、Markdown 版、公式，都不花钱）。
-3. 开 Pith 1.3.0 时说一声，接 v0.6.0。
+3. Pith 1.3.0 的计划定了（2026-11-30，Pith `docs/decisions/0044`），站主说「开工」后由 Pith 的会话接 v0.6.0。
 
 ## 真实页
 
@@ -114,7 +114,7 @@ cargo test --release --features render --test real real_render -- --ignored --no
 
 ## 下一轮
 
-v0.6.0 接 Pith，在 Pith 的仓库里做（Pith 1.3.0，和 engine-txt v0.4.0 同一版），计划见 `ROADMAP.md`「接三家 App」：
+v0.6.0 接 Pith，在 Pith 的仓库里做（Pith 1.3.0，和 engine-txt v0.4.0 同一版），计划在 Pith `docs/decisions/0044`（全换；文献页手动导入文献库；引擎补认出存下的网页原来的网址；Pith 第 5 期收尾打 tag），这边的摘要在 `ROADMAP.md`「接三家 App」：
 - Pith 钉 `v0.5.0`、开 feature `render`；
 - Claude 的 `web_fetch` 写成 `Fallback`；
 - 一个对话一份 `SeenUrls`，App 一份 `PageCache`。

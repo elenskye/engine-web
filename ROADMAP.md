@@ -39,7 +39,9 @@
 
 ### v0.6.0 接 Pith（并进 Pith 1.3.0「进知识库的路」）
 
-Pith 1.2.0（接 engine-pdf）2026-11-29 做完，等站主开 1.3.0；和 engine-txt v0.4.0 并进同一版（站主 2026-11-29 定，`engine-txt/docs/decisions/0010`），两边的段落编号是同一套。
+和 engine-txt v0.4.0 并进同一版（站主 2026-11-29 定，`engine-txt/docs/decisions/0010`），两边的段落编号是同一套。Phase 计划在 Pith 的 `docs/decisions/0044`（站主 2026-11-30 定，看那一份就够）：**全换**（下面「换掉」都在 1.3.0 做）；网页文献页**只进知识库**，在知识库里单选多选「导入文献库」（不自动进）；文章里的图存下、给能看图的模型；Pith 第 5 期收尾打 tag `v0.6.0`。
+
+- **引擎补的**：存下的网页认出原来的网址（浏览器写的 `saved from url`、`canonical`、`og:url`），`web_extract` 的结果里交回（Pith 第 3 期）；接的时候发现的毛病。
 
 - **换掉**：
   - `research/download.rs` 的网页抓取 → `engine_web::fetch`；Pith 的模拟模式（合成的「示例市」）换成交给引擎的 `Transport`。
@@ -47,7 +49,7 @@ Pith 1.2.0（接 engine-pdf）2026-11-29 做完，等站主开 1.3.0；和 engin
   - `research/tavily.rs` → 引擎的 Tavily：记进引擎的账本，Pith 的月上限、用量圈照算（做法同 Pith 1.2.0 接 Mathpix）。
   - `web/mod.rs` 对话里的 `web_fetch` → 引擎的工具（总仓库 `decisions/0010`），另给 `web_find`；`web_search` 里 Tavily 那条走引擎，模型自带的搜索留在 Pith。
 - **Pith 那边一起改的**：
-  - 「一个网址进知识库」：网页的段落块记引擎的位置和段落编号；有文献信息的同时进文献库（题名、作者、DOI；有 PDF 网址的交 engine-pdf 取 PDF）；图的清单给知识库阅读；多页的合成一份、每页标页；列表页、验证页照实告诉用户（验证页请用户从浏览器存网页再导入，走 `web_extract`）。
+  - 「一个网址进知识库」：网页的段落块记引擎的位置和段落编号；有文献信息的，站主在知识库里点「导入文献库」才进（题名、作者、DOI；有 PDF 网址的交 engine-pdf 取 PDF）；文章里的图存下、面板里原位显示；多页的合成一份、每页标页；列表页、验证页照实告诉用户（验证页请用户从浏览器存网页再导入，走 `web_extract`）。
   - 引用 `[W12]` 记段落编号：重抓后对回同一段；点开写「〈小标题〉第 N 段」。
   - 一个对话一份 `SeenUrls`；App 一份 `PageCache`（对话和事实调查共用）；`HostPacer` 换掉 Pith 自己的每站隔 1.5 s。
   - Claude 的 `web_fetch` 交给引擎当后备（Pith `decisions/0023` 的做法搬进 `via: auto`）。
@@ -120,7 +122,7 @@ Pith 1.2.0（接 engine-pdf）2026-11-29 做完，等站主开 1.3.0；和 engin
 
 | App | 接哪一版 | 状态 |
 | --- | --- | --- |
-| Pith | v0.6.0（Pith 1.3.0） | 没开始（Pith 1.2.0 已做完，等站主开 1.3.0） |
+| Pith | v0.6.0（Pith 1.3.0） | 计划定了（Pith `decisions/0044`，2026-11-30），等站主说开工 |
 | Pomelo | v0.7.0 | 没开始 |
 | Peck | v0.8.0 | 没开始（排在 Peck 1.4.0 接 engine-pdf 之后） |
 
