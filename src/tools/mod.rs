@@ -48,6 +48,10 @@ pub struct Web {
     /// App 的后备（v0.5 Phase 5，`docs/decisions/0009`）：`web_fetch` 的 `via: auto` 本机（含渲染）、Tavily 都没取到时
     /// 交给它（Pith 交 Claude 的 `web_fetch`）。不给就没有这一步。
     pub fallback: Option<Arc<dyn Fallback>>,
+    /// App 自己存网页时打开（v0.6，Pith）：`web_fetch` 取到一页时，`data.article` 另带整篇的正文（每段的编号、小标题路径、
+    /// 段号、页、种类、字，图、文献信息），附件里带原件（本机抓到的字节；Tavily 取页、后备交回的是它们给的正文）。
+    /// 给模型的文字不变。默认关；几个网址一起取（`urls`）时不带。
+    pub app_article: bool,
 }
 
 impl Default for Web {
@@ -70,6 +74,7 @@ impl Web {
             app: String::new(),
             seen: None,
             fallback: None,
+            app_article: false,
         }
     }
 

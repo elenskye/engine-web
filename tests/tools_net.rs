@@ -671,3 +671,63 @@ fn real_tavily_calls_go_into_the_shared_ledger_and_simulated_ones_do_not() {
         .unwrap();
     assert_eq!(book.entries(std::time::UNIX_EPOCH).len(), 1);
 }
+
+#[test]
+fn app_article_hands_back_the_whole_article_and_the_original() {
+    use engine_web::engine_core::call::AttachmentContent;
+    let host = LocalHost { yes: true };
+    let cancel = Cancel::new();
+    let ctx = with_keys(&host, &cancel, &KEY);
+    let args = json!({"url": ARTICLE, "max_chars": 500});
+    let plain = toolkit(Arc::new(fake()))
+        .call("web_fetch", &args, &ctx)
+        .unwrap();
+    assert!(plain.data.get("article").is_none() && plain.attachments.is_empty());
+    let app = tools::toolkit_with(Web {
+        app_article: true,
+        ..Web::new(Arc::new(fake()))
+    });
+    let out = app.call("web_fetch", &args, &ctx).unwrap();
+    // 给模型的文字不变，只交这一段
+    assert_eq!(out.text, plain.text);
+    assert_eq!(out.data["truncated"], true);
+    // 整篇：每段的编号和 data.keys 一样、照顺序，位置写法和 web_find 的一样
+    let a = &out.data["article"];
+    let blocks = a["blocks"].as_array().unwrap();
+    let keys: Vec<&str> = blocks.iter().map(|b| b["key"].as_str().unwrap()).collect();
+    assert_eq!(json!(keys), out.data["keys"]);
+    assert_eq!(blocks.len() as u64, out.data["blocks"].as_u64().unwrap());
+    assert!(blocks.iter().any(|b| b["kind"] == "heading"));
+    assert!(
+        blocks.iter().all(|b| b["paragraph"].as_u64().unwrap() >= 1
+            && b["label"].as_str().unwrap().contains("段"))
+    );
+    assert_eq!(a["title"], out.data["title"]);
+    // 原件：本机抓到的字节
+    let [att] = out.attachments.as_slice() else {
+        panic!("一个附件")
+    };
+    let AttachmentContent::Bytes(bytes) = &att.content else {
+        panic!("字节")
+    };
+    assert_eq!(bytes, &fixture("zh-news.html"));
+    assert!(att.mime_type.starts_with("text/html"));
+    // Tavily 取页：原件是 Tavily 给的 Markdown，正文照它分段
+    let out = app
+        .call(
+            "web_fetch",
+            &json!({"url": "https://app.example.com/dashboard", "via": "auto"}),
+            &ctx,
+        )
+        .unwrap();
+    assert_eq!(out.data["via"], "tavily");
+    let att = out.attachments.last().unwrap();
+    assert_eq!(att.mime_type, "text/markdown");
+    assert!(
+        out.data["article"]["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["text"].as_str().unwrap().contains("1,280"))
+    );
+}

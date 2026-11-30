@@ -47,6 +47,7 @@ let toolkit = tools::toolkit_with(web).with_overrides(&app_overrides)?;  // 启�
 - **网页太薄时再要 Markdown**（v0.5）：默认开，`fetch.markdown_rescue = false` 关。
 - **渲染**（v0.5，`docs/decisions/0009`）：`Cargo.toml` 加 `features = ["render"]`，`fetch.renderer = engine_web::webkit()`（`Web::default()` 已经带了）。`fetch.render`：`Auto`（默认，太薄、网站也没给 Markdown 版才渲染）、`Always`、`Off`（模型给 `render: true` 也不渲染）。一次一个 WebKit 子进程，约 2–5 s、最多 30 s；渲染出的 HTML 在 `cache` 里另存一格。App 给了 `proxy` 时不渲染。模拟模式把 `Fake` 同时交给 `renderer`（`rendered` 写好渲染后的 HTML）。
 - **后备**（v0.5）：`fallback` 交一份实现了 `Fallback` 的（名字、`fetch(网址)` 交回 `Fallen`：网址、类型、字节）。`web_fetch` 的 `via: auto` 本机（含渲染）没成、Tavily 也没成或没密钥时交给它；网址已经照名单、出现过的、robots.txt 查过。它花的钱、要不要问、记不记账由 App 管（不在 `web_fetch` 的报价里）。没取到交 `Error::FallbackFailed { name, why }`，模型看到的是本机抓的错、说明里接上这个原因。
+- `app_article`（v0.6）：App 要自己存网页（快照、切块、引用回跳）就打开：`web_fetch` 的 `data.article` 另带整篇的分段（每段的 `key`、`kind`、`heading_path`、`paragraph`、`label`、`text`、`page`）、图和文献信息，附件里带原件；给模型的文字不变。Pith 用它。
 - `transport`：默认 `Ureq`。App 的模拟模式交 feature `fake` 的 `Fake`（按网址回写好的回复，见 `tests/tools_net.rs`）。
 - `tavily_base`：默认 `https://api.tavily.com`。
 - `ledger`：花钱的账本放在哪，默认 `Ledger::Shared`（所有 App 共用）；App 的开发版、测试用 `Ledger::At(底)` 或 `Ledger::Off`。`toolkit_with` 把同一份交给工具包定要不要问。

@@ -66,6 +66,45 @@ pub(super) fn fetched_article(
     Ok((article, rendering))
 }
 
+/// 整篇正文写成 `data.article`（`Web::app_article`，v0.6）：App 自己存网页、切块、引用回跳用。
+pub(super) fn article_json(a: &Article) -> Value {
+    let mut v = json!({
+        "kind": a.kind.key(),
+        "encoding": a.encoding,
+        "blocks": a.blocks.iter().map(|b| {
+            let mut j = json!({
+                "key": b.key, "kind": b.kind.key(), "heading_path": b.heading_path,
+                "paragraph": b.paragraph, "label": b.label(), "text": b.text,
+            });
+            if let Some(p) = b.page {
+                j["page"] = json!(p);
+            }
+            j
+        }).collect::<Vec<_>>(),
+        "images": a.images,
+        "listing": a.listing,
+        "pages": a.pages,
+    });
+    for (key, value) in [
+        ("title", &a.title),
+        ("byline", &a.byline),
+        ("published", &a.published),
+        ("site", &a.site),
+        ("lang", &a.lang),
+    ] {
+        if let Some(x) = value {
+            v[key] = json!(x);
+        }
+    }
+    if let Some(paper) = &a.paper {
+        v["paper"] = json!(paper);
+    }
+    if let Some(rule) = a.rule {
+        v["rule"] = json!(rule);
+    }
+    v
+}
+
 /// 渲染的那一行（工具结果开头）和 `data` 里的字段。没试过渲染是 `None`。
 pub(super) fn render_line(r: &Rendering) -> (String, Value) {
     match &r.failed {

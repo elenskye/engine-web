@@ -4,8 +4,8 @@
 //! PDF、图片这类原件作附件交回。
 
 use super::extract::{
-    Shape, article_of, fetched_article, follow_pages, mode_of, page_lines, render_as, render_line,
-    stopped_json, wanted,
+    Shape, article_json, article_of, fetched_article, follow_pages, mode_of, page_lines, render_as,
+    render_line, stopped_json, wanted,
 };
 use super::{
     DATA_NOTE, Web, cache_line, fetch_opts, seen_check, tavily_check, tavily_key, tool_error, usage,
@@ -119,7 +119,7 @@ fn one(
         return tavily_one(web, &url, args, ctx, quote, None, &shape);
     }
     let miss = match local(web, &fetch_opts(web, args), &url, mode, args, ctx) {
-        Ok(got) => return got.output(mode, &shape, args),
+        Ok(got) => return got.output(web.app_article, mode, &shape, args),
         Err(miss) if via == "auto" && miss.fallback => miss,
         Err(miss) => return Err(miss.error),
     };
@@ -148,7 +148,7 @@ fn one(
         e.with_usage(used.clone())
     })?;
     let mut out = got
-        .output(mode, &shape, args)
+        .output(web.app_article, mode, &shape, args)
         .map_err(|e| e.with_usage(used.clone()))?;
     out.usage = used;
     Ok(out)
@@ -210,6 +210,7 @@ fn by_app(
         url: page_url,
         head,
         more,
+        original: (fallen.body, fallen.content_type),
     })
 }
 
@@ -223,12 +224,21 @@ enum Got {
         head: Vec<String>,
         /// `data` 里另加的字段（`via`、`status`……）。
         more: Value,
+        /// 原件和类型（`Web::app_article` 时作附件交回）。
+        original: (Vec<u8>, Option<String>),
     },
     File(Output),
 }
 
 impl Got {
-    fn output(self, mode: Mode, shape: &Shape<'_>, args: &Value) -> Result<Output, ToolError> {
+    /// 写成工具的结果；`app`：App 要整篇正文和原件（`Web::app_article`）。
+    fn output(
+        self,
+        app: bool,
+        mode: Mode,
+        shape: &Shape<'_>,
+        args: &Value,
+    ) -> Result<Output, ToolError> {
         match self {
             Got::File(out) => Ok(out),
             Got::Page {
@@ -236,7 +246,26 @@ impl Got {
                 url,
                 head,
                 more,
-            } => render_as(&article, Some(&url), head, mode, shape, args, more),
+                original,
+            } => {
+                let mut out = render_as(&article, Some(&url), head, mode, shape, args, more)?;
+                if app {
+                    out.data["article"] = article_json(&article);
+                    let (bytes, content_type) = original;
+                    let mime = content_type.unwrap_or_else(|| "text/html".into());
+                    let kind = if mime.contains("markdown") {
+                        "markdown"
+                    } else {
+                        "html"
+                    };
+                    out.attachments.push(Attachment {
+                        filename: file_name(&url, kind),
+                        mime_type: mime,
+                        content: AttachmentContent::Bytes(bytes),
+                    });
+                }
+                Ok(out)
+            }
         }
     }
 }
@@ -373,6 +402,7 @@ fn local(
         url: got.url,
         head,
         more,
+        original: (got.bytes, got.content_type),
     })
 }
 
@@ -402,7 +432,9 @@ fn tavily_one(
     let (mut got, used) = by_tavily(web, &[(url.to_string(), from)], args, ctx, quote)?;
     let with_usage = |e: ToolError| e.with_usage(Some(used.clone()));
     let got = got.pop().expect("一个网址一项").map_err(with_usage)?;
-    let mut out = got.output(mode_of(args), shape, args).map_err(with_usage)?;
+    let mut out = got
+        .output(web.app_article, mode_of(args), shape, args)
+        .map_err(with_usage)?;
     out.usage = Some(used);
     Ok(out)
 }
@@ -482,6 +514,7 @@ fn by_tavily(
                 url: page.url,
                 head,
                 more,
+                original: (page.content.into_bytes(), Some("text/markdown".into())),
             })
         })
         .collect();
@@ -639,7 +672,7 @@ fn many(
             focus: base.focus,
             section: true,
         };
-        let out = slot.and_then(|got| got.output(mode, &shape, args));
+        let out = slot.and_then(|got| got.output(false, mode, &shape, args));
         match out {
             Ok(out) => {
                 text += &out.text;

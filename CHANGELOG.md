@@ -2,6 +2,18 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
+## v0.6.0（在做：接 Pith 1.3.0，计划在 Pith 的 `docs/decisions/0044`）
+
+还没发版（Pith 第 5 期收尾打 tag）；Pith 开发时用 `[patch]` 指本机路径。都是加的，Pomelo、Peck 不受影响。
+
+### 公共接口
+
+- `tools::Web::app_article`（默认 `false`）：App 自己存网页时打开。`web_fetch` 取到一页时 `data.article` 另带整篇正文（`blocks`：每段的 `key`、`kind`、`heading_path`、`paragraph`、`label`、`text`，合了几页时有 `page`；`images`、`paper`、`title` 等），附件里带原件（本机抓到的字节；Tavily 取页、App 的后备交回的是它们给的正文，`text/markdown` 或后备说的类型）。给模型的文字不变；`urls` 几个一起取时不带。
+
+### App 升级要改什么
+
+- 不用改。要自己存网页的 App（Pith）打开 `app_article`，从 `data.article` 存分段、从附件存快照。
+
 ## v0.5.0（2026-11-29）
 
 **缓存、挑段落、网址的规矩、渲染**。全部在本机做（站主定），不花钱（缓存、robots.txt、渲染都在本机，Tavily 只用模拟服务测）。做法见 `docs/decisions/0009`（渲染、后备）、`0010`（缓存、段落编号、挑段落、几个网址）、`0011`（网址的规矩），范围和已知局限见 `ROADMAP.md`，接线见 `docs/toolkit.md`。
