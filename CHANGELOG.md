@@ -2,9 +2,16 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
-## v0.6.0（在做：接 Pith 1.3.0，计划在 Pith 的 `docs/decisions/0044`）
+## v0.6.0（2026-11-30，接 Pith 1.3.0，计划在 Pith 的 `docs/decisions/0044`）
 
-还没发版（Pith 第 5 期收尾打 tag）；Pith 开发时用 `[patch]` 指本机路径。都是加的，Pomelo、Peck 不受影响。
+Pith 1.3.0 第 5 期收尾发版。都是加的，Pomelo、Peck 不受影响。
+
+### Pith 怎么接的
+
+- **全换**：事实调查、概念研究的下载和取正文（`fetch` + `extract` 的 `full` 模式，和 Pith 旧的取正文在 243 份网页上逐字比过）、对话的 `web_fetch` / `web_find`（工具包，`app_article` 打开）、Tavily（引擎的 `web_search` 工具，钱记进共用账本）、Claude 网页抓取写成 `Fallback`；Pith 自己的下载、Tavily 客户端、HTML 取正文删了。
+- **对话**：一段对话一份 `SeenUrls`、App 一份 `PageCache`、`HostPacer`；模型发起的守 robots.txt、脚本页渲染（`render`）。网页按引擎的段落存快照，块记段落编号（`key`）和位置（`label`），重抓按编号对回；文章里的图存下、给能看图的模型；列表页照实说。
+- **知识库**：「种进来 › 网址…」重抓存快照；存下的 .html 交 `extract`，靠 `page_url` 认回原网址；网页文献页的 `paper`（题名、作者、刊名、DOI、PDF 网址）用来「导入文献库」（建条目、取回 PDF）。
+- Pith 1.3.0 第 7 期装正式版前改钉推上去的 tag `v0.6.0`（开发期间用 `[patch]` 指本机）。
 
 ### 公共接口
 

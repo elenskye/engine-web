@@ -2,6 +2,8 @@
 
 更新：2026-11-29 · **v0.5.0 已发**（tag `v0.5.0`，没推）· 本机 Claude Code（在 Pith 的会话里做的，站主要求）
 
+> 2026-11-30 再更新：**v0.6.0 已发**（tag `v0.6.0`，没推），Pith 1.3.0 第 5 期收尾打的（Pith 的会话里）。这一版引擎只多了下面说的两样（`app_article`、`page_url`），第 5 期没改引擎的代码；Pith 怎么接的写在 `CHANGELOG.md`「v0.6.0」。等站主推 `main` 和 tag `v0.6.0`；Pith 第 7 期改钉它。下一步接 Pomelo、Peck。
+>
 > 2026-11-30 更新：Pith 1.3.0 第 1、2 期在接 v0.6.0（Pith 的会话里做）。引擎这边加了 `tools::Web::app_article`（`a70d2fe`，`CHANGELOG.md`「v0.6.0（在做）」），`./scripts/check.sh` 三种配置都过；没打 tag，Pith 用 `[patch]` 指本机。第 3 期加了 `Article::page_url`（认出存下的网页原来的网址），Pith 第 5 期收尾打 `v0.6.0`。
 
 ## 现在在哪
