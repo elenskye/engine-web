@@ -1,6 +1,6 @@
 # HANDOFF
 
-更新：2026-11-29 · **v0.5.0 已发**（tag `v0.5.0`，没推）· 本机 Claude Code（在 Pith 的会话里做的，站主要求）
+更新于 2026-12-01。**v0.6.1**（tag `v0.6.1`，本机打的、等推）：只改钉 engine-core `v0.5.1`（find 查询那头带横线时找不到的 Bug，engine-word v0.4.0 收尾时发现，站主定当轮修、所有引擎和 App 改钉）；`./scripts/check.sh` 通过，接口和行为别的不变。下面是 v0.6.0 及以前的状态，照旧有效。
 
 > 准则（2026-12-01，总仓库 `docs/decisions/0017`，见 `CLAUDE.md`「二」「三」）：引擎的会话能直接改用到它的 App（Pith、Pomelo、Peck；直接、间接用到和正在接的都算），动之前必读 App 的 `CLAUDE.md`、照它的规矩做；App 没在做新版时改钉、改接口算补丁号，照 App 的规矩装正式版。改已有接口不用再先问，同一轮把用到它的引擎和 App 都改好（在 App 的会话里改照旧先问）。所有引用统一钉最新 tag，用法的差别写进文档。v1.0.0 只是完全体的标志，不冻结。
 
@@ -78,6 +78,12 @@ v0.5.0（缓存、挑段落、网址的规矩、渲染）六期都做完、打�
 - 渲染约 2–5 s 一页，多页文章每页太薄都会渲染（最多 `max_pages` 页）。
 
 ## 等站主
+
+- **push v0.6.1**（engine-core `v0.5.1` 已推；推了以后 Pith、Pomelo、Peck 才能换回钉 tag）：
+
+  ```bash
+  cd ~/Documents/GitHub/personal-engine-studio/engine-web && git push origin main && git push origin v0.6.1
+  ```
 
 1. **push**（被用的先推；engine-web 现在还没有 App 钉它，先后不要紧）：
 

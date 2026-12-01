@@ -1,6 +1,6 @@
 # 工具包接线说明
 
-> v0.5.0：六个工具（v0.4、v0.5 加的在各处标了）。格式照钉的 engine-core（`v0.5.0`：`Toolkit`、`Ctx`、`Overrides`、`to_anthropic` / `to_openai`）。
+> v0.5.0：六个工具（v0.4、v0.5 加的在各处标了）。格式照钉的 engine-core（`v0.5.1`：`Toolkit`、`Ctx`、`Overrides`、`to_anthropic` / `to_openai`）。
 
 ## 工具一览
 

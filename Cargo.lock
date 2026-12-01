@@ -159,7 +159,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -269,8 +269,8 @@ dependencies = [
 
 [[package]]
 name = "engine-core"
-version = "0.5.0"
-source = "git+https://github.com/elenskye/engine-core?tag=v0.5.0#ce9d88eab4ebad6cfad2f4401a00076f38223279"
+version = "0.5.1"
+source = "git+https://github.com/elenskye/engine-core?tag=v0.5.1#0936a7d9f4d83a12d2f8a2ff41415d73ee607c08"
 dependencies = [
  "serde",
  "serde_json",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "engine-web"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chardetng",
  "dom_query",
@@ -306,7 +306,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -911,7 +911,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1179,7 +1179,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.6.0 已发**（tag `v0.6.0`，2026-11-30）：接 Pith 1.3.0（`Web::app_article`、`Article::page_url`），Pith 第 5 期收尾打的 tag；下一步 Pomelo、Peck。上一版 **v0.5.0**（2026-11-29）：缓存、段落的稳定编号、按问题挑段落、一次几个网址、网址的规矩（出现过的、名单、robots.txt、同一可注册域名的跳转和临时 cookie、太薄再要 Markdown）、离屏 WebKit 渲染、App 的后备。下一步接 Pith（v0.6.0，并进 Pith 1.3.0），再 Pomelo、Peck。
+现在：**v0.6.1**（2026-12-01，tag `v0.6.1`）只改钉 engine-core `v0.5.1`（find 查询那头带横线时找不到），别的照旧。上一版：**v0.6.0 已发**（tag `v0.6.0`，2026-11-30）：接 Pith 1.3.0（`Web::app_article`、`Article::page_url`），Pith 第 5 期收尾打的 tag；下一步 Pomelo、Peck。上一版 **v0.5.0**（2026-11-29）：缓存、段落的稳定编号、按问题挑段落、一次几个网址、网址的规矩（出现过的、名单、robots.txt、同一可注册域名的跳转和临时 cookie、太薄再要 Markdown）、离屏 WebKit 渲染、App 的后备。下一步接 Pith（v0.6.0，并进 Pith 1.3.0），再 Pomelo、Peck。
 
 分工见 `CLAUDE.md`「二」：全在本机做，Codex 实施、本机 Claude 审核、commit、打 tag（2026-11-29 起不用云端，总仓库 `docs/decisions/0014`）。每版的接口变化在 `CHANGELOG.md`，做法在 `docs/decisions/`。
 
