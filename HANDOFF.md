@@ -2,6 +2,8 @@
 
 更新：2026-11-29 · **v0.5.0 已发**（tag `v0.5.0`，没推）· 本机 Claude Code（在 Pith 的会话里做的，站主要求）
 
+> 准则（2026-12-01，总仓库 `docs/decisions/0017`，见 `CLAUDE.md`「二」「三」）：引擎的会话能直接改用到它的 App（Pith、Pomelo、Peck；直接、间接用到和正在接的都算），动之前必读 App 的 `CLAUDE.md`、照它的规矩做；App 没在做新版时改钉、改接口算补丁号，照 App 的规矩装正式版。改已有接口不用再先问，同一轮把用到它的引擎和 App 都改好（在 App 的会话里改照旧先问）。所有引用统一钉最新 tag，用法的差别写进文档。v1.0.0 只是完全体的标志，不冻结。
+
 > 2026-11-30 再更新：**v0.6.0 已发**（tag `v0.6.0`，没推），Pith 1.3.0 第 5 期收尾打的（Pith 的会话里）。这一版引擎只多了下面说的两样（`app_article`、`page_url`），第 5 期没改引擎的代码；Pith 怎么接的写在 `CHANGELOG.md`「v0.6.0」。等站主推 `main` 和 tag `v0.6.0`；Pith 第 7 期改钉它。下一步接 Pomelo、Peck。
 >
 > 2026-11-30 更新：Pith 1.3.0 第 1、2 期在接 v0.6.0（Pith 的会话里做）。引擎这边加了 `tools::Web::app_article`（`a70d2fe`，`CHANGELOG.md`「v0.6.0（在做）」），`./scripts/check.sh` 三种配置都过；没打 tag，Pith 用 `[patch]` 指本机。第 3 期加了 `Article::page_url`（认出存下的网页原来的网址），Pith 第 5 期收尾打 `v0.6.0`。
